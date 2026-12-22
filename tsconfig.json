@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/config" },
+    { "path": "packages/contracts" },
+    { "path": "packages/domain" },
+    { "path": "packages/db" },
+    { "path": "apps/api" },
+    { "path": "apps/mcp" },
+    { "path": "apps/worker" },
+    { "path": "apps/server" }
+  ]
+}

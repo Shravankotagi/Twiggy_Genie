@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: twiggy-genie-server
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: MCP_INTERNAL_TOKEN_SECRET
+        generateValue: true
+      - key: CSRF_SECRET
+        generateValue: true
+      - key: WEB_ORIGIN
+        sync: false
+      - key: ENFORCE_OPEN_HOURS
+        value: 'false'

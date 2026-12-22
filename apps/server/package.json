@@ -1,0 +1,21 @@
+{
+  "name": "@twiggy/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -b",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@twiggy/api": "workspace:*",
+    "@twiggy/config": "workspace:*",
+    "@twiggy/contracts": "workspace:*",
+    "@twiggy/db": "workspace:*",
+    "@twiggy/mcp": "workspace:*",
+    "@twiggy/worker": "workspace:*",
+    "fastify": "5.12.10"
+  }
+}

@@ -1,0 +1,10 @@
+node_modules
+dist
+.next
+out
+coverage
+data
+pnpm-lock.yaml
+AGENTS.md
+docs/BRIEF.md
+apps/web/next-env.d.ts
