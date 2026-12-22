@@ -5,7 +5,7 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "references": [{ "path": "../config" }, { "path": "../contracts" }],
+  "references": [{ "path": "../config" }, { "path": "../contracts" }, { "path": "../db" }],
   "include": ["src/**/*.ts"],
   "exclude": ["src/__tests__/**"]
 }

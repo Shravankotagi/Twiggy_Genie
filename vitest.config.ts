@@ -7,6 +7,7 @@ export default defineConfig({
       '@twiggy/config': path.resolve(import.meta.dirname, 'packages/config/src/index.ts'),
       '@twiggy/contracts': path.resolve(import.meta.dirname, 'packages/contracts/src/index.ts'),
       '@twiggy/domain': path.resolve(import.meta.dirname, 'packages/domain/src/index.ts'),
+      '@twiggy/db/seed': path.resolve(import.meta.dirname, 'packages/db/src/seed.ts'),
       '@twiggy/db': path.resolve(import.meta.dirname, 'packages/db/src/index.ts'),
       '@twiggy/api': path.resolve(import.meta.dirname, 'apps/api/src/index.ts'),
       '@twiggy/mcp': path.resolve(import.meta.dirname, 'apps/mcp/src/index.ts'),

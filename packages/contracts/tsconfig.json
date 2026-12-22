@@ -5,5 +5,6 @@
     "rootDir": "src",
     "outDir": "dist"
   },
+  "references": [{ "path": "../config" }],
   "include": ["src/**/*.ts"]
 }

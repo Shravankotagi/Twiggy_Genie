@@ -14,6 +14,7 @@
     "@twiggy/config": "workspace:*",
     "@twiggy/contracts": "workspace:*",
     "@twiggy/db": "workspace:*",
+    "@twiggy/domain": "workspace:*",
     "@twiggy/mcp": "workspace:*",
     "@twiggy/worker": "workspace:*",
     "fastify": "5.12.10"

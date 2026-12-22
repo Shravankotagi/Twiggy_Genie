@@ -29,6 +29,12 @@ export const domainErrorCodeSchema = z.enum([
   'FORBIDDEN',
   'NOT_FOUND',
   'VALIDATION_ERROR',
+  'RATE_LIMITED',
+  'CONFLICT',
 ]);
 
 export type DomainErrorCode = z.infer<typeof domainErrorCodeSchema>;
+
+export * from './auth.js';
+export * from './profile.js';
+export * from './tokens.js';

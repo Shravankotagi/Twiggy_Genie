@@ -11,11 +11,15 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:seed": "tsx src/seed-cli.ts"
   },
   "dependencies": {
+    "@node-rs/argon2": "2.2.2",
     "@twiggy/config": "workspace:*",
     "@twiggy/contracts": "workspace:*",
+    "@twiggy/db": "workspace:*",
+    "drizzle-orm": "0.45.4",
     "zod": "4.6.7"
   }
 }

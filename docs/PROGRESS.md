@@ -1,6 +1,6 @@
 # Twiggy Genie Progress
 
-**Current Phase:** Phase 1 Schema/Seed Implemented (Live Postgres Migration/Double-Seed Pending DB Connection)
+**Current Phase:** Phase 2 Auth & Profile Implemented (Live DB Migration/Seed/Isolation Tests Pending Working Supabase DB Password or Docker Postgres)
 **Deadline:** 3 days (solo)
 **Target Stack:** Unified Fastify backend on Render + Supabase Postgres (Session Pooler `:5432`) + Next.js on Vercel + Gemini `gemini-3.5-flash-lite`
 **Last Updated:** 2026-12-23
@@ -8,10 +8,10 @@
 ## Status Summary
 
 - [x] `AGENTS.md`, `docs/BRIEF.md`, `docs/SPEC.md`, `docs/PLAN.md`, and `data/` verified
-- [x] Phase 0: Monorepo scaffold, TypeScript/ESLint/Prettier/Vitest, Docker Compose, CI workflow, Zod env validation, `/health` & `/ready`, Next.js skeleton (`377fcf0` pushed to `origin/main`)
-- [x] Phase 1 (Code + Migration + Unit Tests): Drizzle 14-table schema + GIN index, `0000_loud_madame_web.sql`, `detectPromptInjection`, idempotent `seedDatabase`, unit verification of 120 restaurants / 3,000 dishes / 9 closed / 12 overnight / 8 injected
-- [ ] Phase 1 Exit Gate (Live DB): Run `pnpm db:migrate` and double-run `pnpm db:seed` + `TEST_DATABASE_URL` integration test against Supabase Postgres (or Docker Postgres)
-- [ ] Phase 2: Auth, profile & `/api/eval/token`
+- [x] Phase 0: Monorepo scaffold, TypeScript/ESLint/Prettier/Vitest, Docker Compose, CI workflow, Zod env validation, `/health` & `/ready`, Next.js skeleton (`377fcf0`)
+- [x] Phase 1 (Code + Migration + Unit Tests): Drizzle 14-table schema + GIN index, `0000_loud_madame_web.sql`, `detectPromptInjection`, idempotent `seedDatabase` (`f432e05`)
+- [x] Phase 2 (Code + Unit & Route Tests): Argon2id auth, cookie+CSRF sessions, profile endpoints, SHA-256 `api_tokens`, HMAC-SHA256 short-lived internal MCP tokens, `POST /api/eval/token` with 6-city centroids, allergen synonym normalization, rate limiter, and strict Zod `.strict()` schema guards
+- [ ] Phase 1 & 2 Live DB Gate: Run `pnpm db:migrate`, double `pnpm db:seed`, and `TEST_DATABASE_URL` seed + user-isolation integration tests once Supabase DB password / Session Pooler URI (or Docker Postgres) is working
 - [ ] Phase 3: Domain guardrails, Commerce API & order worker
 - [ ] Phase 4: Remote MCP server (`/mcp`, 8 tools)
 - [ ] Phase 5: Genie web app & live deployment

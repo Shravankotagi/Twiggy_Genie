@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@twiggy/config": "workspace:*",
     "zod": "4.6.7"
   }
 }
