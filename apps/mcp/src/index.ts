@@ -1,6 +1,14 @@
 import type { FastifyInstance } from 'fastify';
+import { registerMcpHttp, type RegisterMcpOptions } from './http.js';
 
-/** Register remote Streamable HTTP MCP routes under /mcp (populated in Phase 4). */
-export function registerMcpRoutes(app: FastifyInstance): void {
-  app.get('/mcp/health', () => ({ ok: true, module: 'mcp' }));
+export { buildTwiggyMcpServer, type BuildMcpServerOptions } from './server.js';
+export { type RegisterMcpOptions } from './http.js';
+
+/** Register remote Streamable HTTP MCP routes under /mcp. */
+export function registerMcpRoutes(app: FastifyInstance, opts?: RegisterMcpOptions): void {
+  if (!opts) {
+    app.get('/mcp/health', () => ({ ok: true, module: 'mcp' }));
+    return;
+  }
+  registerMcpHttp(app, opts);
 }

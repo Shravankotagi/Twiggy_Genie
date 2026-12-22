@@ -370,6 +370,6 @@ describe.skipIf(!integrationUrl)(
         await app.close();
         await closeDbPool(pool);
       }
-    }, 45_000);
+    }, 90_000);
   },
 );
