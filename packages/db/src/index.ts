@@ -1,7 +1,10 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolConfig } from 'pg';
+import * as schema from './schema/index.js';
 
-export type Database = NodePgDatabase;
+export * from './schema/index.js';
+
+export type Database = NodePgDatabase<typeof schema>;
 
 function shouldUseSsl(connectionString: string): boolean {
   return (
@@ -27,9 +30,9 @@ export function createDbPool(connectionString: string): Pool {
   return new Pool(config);
 }
 
-/** Create a Drizzle ORM database instance from an existing pg Pool. */
+/** Create a Drizzle ORM database instance bound to the schema. */
 export function createDb(pool: Pool): Database {
-  return drizzle(pool);
+  return drizzle(pool, { schema });
 }
 
 /** Verify database connectivity with a lightweight SELECT 1 probe. */
