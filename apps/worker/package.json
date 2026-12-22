@@ -15,7 +15,9 @@
   },
   "dependencies": {
     "@twiggy/config": "workspace:*",
+    "@twiggy/contracts": "workspace:*",
     "@twiggy/db": "workspace:*",
-    "@twiggy/domain": "workspace:*"
+    "@twiggy/domain": "workspace:*",
+    "drizzle-orm": "0.45.4"
   }
 }

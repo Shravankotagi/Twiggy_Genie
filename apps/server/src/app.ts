@@ -1,16 +1,19 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { Pool } from 'pg';
 import { registerApiRoutes } from '@twiggy/api';
 import { healthResponseSchema, readinessResponseSchema } from '@twiggy/contracts';
 import type { Database } from '@twiggy/db';
-import type { SlidingWindowRateLimiter } from '@twiggy/domain';
+import type { DomainRuntimeConfig, SlidingWindowRateLimiter } from '@twiggy/domain';
 import { registerMcpRoutes } from '@twiggy/mcp';
 
 export interface ServerDeps {
   checkDbReady: () => Promise<boolean>;
   db?: Database;
+  pool?: Pool;
   internalMcpSecret?: string;
   isProd?: boolean;
   webOrigin?: string;
+  domainConfig?: DomainRuntimeConfig;
   evalRateLimiter?: SlidingWindowRateLimiter;
   logLevel?: string;
 }
@@ -55,9 +58,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   if (deps.db) {
     await registerApiRoutes(app, {
       db: deps.db,
+      pool: deps.pool,
       internalMcpSecret: deps.internalMcpSecret ?? 'test-secret-do-not-use-in-prod-0000',
       isProd: deps.isProd ?? false,
       webOrigin: deps.webOrigin ?? 'http://localhost:3000',
+      domainConfig: deps.domainConfig,
       evalRateLimiter: deps.evalRateLimiter,
     });
   }

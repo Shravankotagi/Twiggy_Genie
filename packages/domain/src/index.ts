@@ -24,15 +24,46 @@ export {
   type AuthenticatedSession,
   type SessionCreatedResult,
 } from './auth-service.js';
+export { addToCart, clearCart, viewCart } from './cart-service.js';
+export {
+  DEFAULT_DOMAIN_CONFIG,
+  getMenu,
+  searchRestaurants,
+  type DomainRuntimeConfig,
+} from './catalog-service.js';
+export {
+  findAllergenConflicts,
+  isDishAllowedForDiet,
+  mergeAllergens,
+  tightenDiet,
+  type DishDietShape,
+} from './diet.js';
 export { DomainError } from './errors.js';
+export {
+  calculateEtaMinutes,
+  calculateTravelMinutes,
+  haversineKm,
+  type EtaOptions,
+} from './eta.js';
+export { getIstMinutesOfDay, isRestaurantOpenNow, isWithinOpenHours } from './hours.js';
 export {
   mintInternalMcpToken,
   verifyInternalMcpToken,
   type MintMcpTokenParams,
   type VerifiedMcpToken,
 } from './mcp-token.js';
+export {
+  CONFIRMATION_TTL_MS,
+  DEFAULT_ORDER_TRANSITION_DELAY_MS,
+  HIGH_VALUE_THRESHOLD_PAISE,
+  cancelOrder,
+  listOrders,
+  placeOrder,
+  previewOrder,
+  trackOrder,
+} from './order-service.js';
 export { SlidingWindowRateLimiter } from './rate-limit.js';
 export { detectPromptInjection, sanitizeCatalogText } from './sanitize.js';
 
-/** Domain package entrypoint; business rules populated across Phases 1-3. */
-export const DOMAIN_VERSION = '0.2.0';
+/** Domain package entrypoint; all commerce & safety rules live here. */
+export const DOMAIN_VERSION = '0.3.0';

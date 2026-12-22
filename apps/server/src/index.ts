@@ -7,15 +7,27 @@ async function main(): Promise<void> {
   const env = parseServerEnv();
   const pool = createDbPool(env.DATABASE_URL);
   const db = createDb(pool);
-  const worker = startOrderWorker();
 
   const app = await buildServer({
     checkDbReady: () => checkDbHealth(pool),
     db,
+    pool,
     internalMcpSecret: env.MCP_INTERNAL_TOKEN_SECRET,
     isProd: env.NODE_ENV === 'production',
     webOrigin: env.WEB_ORIGIN,
+    domainConfig: {
+      enforceOpenHours: env.ENFORCE_OPEN_HOURS,
+      etaRoadFactor: env.ETA_ROAD_FACTOR,
+      etaSpeedKmh: env.ETA_SPEED_KMH,
+    },
     logLevel: env.LOG_LEVEL,
+  });
+
+  const worker = startOrderWorker({
+    db,
+    onError: (err) => {
+      app.log.error({ err }, 'Order worker tick failed');
+    },
   });
 
   const shutdown = async (signal: string): Promise<void> => {
