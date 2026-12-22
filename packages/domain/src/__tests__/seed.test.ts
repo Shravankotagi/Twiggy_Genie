@@ -76,5 +76,5 @@ describe.skipIf(!integrationUrl)('idempotent Postgres seed integration', () => {
     } finally {
       await closeDbPool(pool);
     }
-  });
+  }, 30_000);
 });

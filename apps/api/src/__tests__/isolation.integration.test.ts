@@ -154,5 +154,5 @@ describe.skipIf(!integrationUrl)('Postgres auth, token, and user isolation integ
       await app.close();
       await closeDbPool(pool);
     }
-  });
+  }, 30_000);
 });
