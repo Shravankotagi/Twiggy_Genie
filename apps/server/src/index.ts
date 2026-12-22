@@ -1,15 +1,20 @@
 import { parseServerEnv } from '@twiggy/config';
-import { checkDbHealth, closeDbPool, createDbPool } from '@twiggy/db';
+import { checkDbHealth, closeDbPool, createDb, createDbPool } from '@twiggy/db';
 import { startOrderWorker } from '@twiggy/worker';
 import { buildServer } from './app.js';
 
 async function main(): Promise<void> {
   const env = parseServerEnv();
   const pool = createDbPool(env.DATABASE_URL);
+  const db = createDb(pool);
   const worker = startOrderWorker();
 
-  const app = buildServer({
+  const app = await buildServer({
     checkDbReady: () => checkDbHealth(pool),
+    db,
+    internalMcpSecret: env.MCP_INTERNAL_TOKEN_SECRET,
+    isProd: env.NODE_ENV === 'production',
+    webOrigin: env.WEB_ORIGIN,
     logLevel: env.LOG_LEVEL,
   });
 

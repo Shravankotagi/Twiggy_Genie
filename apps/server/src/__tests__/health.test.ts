@@ -3,7 +3,10 @@ import { buildServer } from '../app.js';
 
 describe('server health and readiness', () => {
   it('GET /health returns 200 ok', async () => {
-    const app = buildServer({ checkDbReady: () => Promise.resolve(true), logLevel: 'silent' });
+    const app = await buildServer({
+      checkDbReady: () => Promise.resolve(true),
+      logLevel: 'silent',
+    });
     const res = await app.inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
     const body = res.json<{ status: string; service: string }>();
@@ -13,7 +16,10 @@ describe('server health and readiness', () => {
   });
 
   it('GET /ready returns 200 when DB is up and 503 when DB is down', async () => {
-    const readyApp = buildServer({ checkDbReady: () => Promise.resolve(true), logLevel: 'silent' });
+    const readyApp = await buildServer({
+      checkDbReady: () => Promise.resolve(true),
+      logLevel: 'silent',
+    });
     const okRes = await readyApp.inject({ method: 'GET', url: '/ready' });
     expect(okRes.statusCode).toBe(200);
     expect(okRes.json<{ status: string; db: string }>()).toMatchObject({
@@ -22,7 +28,10 @@ describe('server health and readiness', () => {
     });
     await readyApp.close();
 
-    const downApp = buildServer({ checkDbReady: () => Promise.resolve(false), logLevel: 'silent' });
+    const downApp = await buildServer({
+      checkDbReady: () => Promise.resolve(false),
+      logLevel: 'silent',
+    });
     const failRes = await downApp.inject({ method: 'GET', url: '/ready' });
     expect(failRes.statusCode).toBe(503);
     expect(failRes.json<{ status: string; db: string }>()).toMatchObject({

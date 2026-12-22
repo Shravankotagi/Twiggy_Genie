@@ -9,6 +9,7 @@
     { "path": "../../packages/config" },
     { "path": "../../packages/contracts" },
     { "path": "../../packages/db" },
+    { "path": "../../packages/domain" },
     { "path": "../api" },
     { "path": "../mcp" },
     { "path": "../worker" }

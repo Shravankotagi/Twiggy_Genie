@@ -17,7 +17,7 @@
     "test": "vitest run",
     "db:generate": "pnpm --filter @twiggy/db db:generate",
     "db:migrate": "pnpm --filter @twiggy/db db:migrate",
-    "db:seed": "pnpm --filter @twiggy/db db:seed"
+    "db:seed": "pnpm --filter @twiggy/domain db:seed"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

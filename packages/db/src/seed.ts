@@ -1,17 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { detectPromptInjection } from '@twiggy/domain';
-import {
-  closeDbPool,
-  createDb,
-  createDbPool,
-  dishes,
-  restaurants,
-  type Database,
-} from './index.js';
+import { dishes, restaurants, type Database } from './index.js';
 
 const rawRestaurantSchema = z.object({
   id: z.string().regex(/^R\d{3}$/),
@@ -51,6 +43,11 @@ export interface SeedPayload {
   overnightIds: string[];
 }
 
+export interface LoadSeedOptions {
+  detectInjection: (text: string) => boolean;
+  dataDir?: string;
+}
+
 function isOvernightHours(openHours: string): boolean {
   const parts = openHours.split('-');
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
@@ -65,7 +62,8 @@ function resolveDefaultDataDir(): string {
 }
 
 /** Read, validate, and normalize dataset JSON files for idempotent DB seeding. */
-export function loadSeedPayload(dataDir = resolveDefaultDataDir()): SeedPayload {
+export function loadSeedPayload(options: LoadSeedOptions): SeedPayload {
+  const dataDir = options.dataDir ?? resolveDefaultDataDir();
   const rawRestaurantsText = readFileSync(path.join(dataDir, 'restaurants.json'), 'utf8');
   const rawDishesText = readFileSync(path.join(dataDir, 'dishes.json'), 'utf8');
 
@@ -77,7 +75,7 @@ export function loadSeedPayload(dataDir = resolveDefaultDataDir()): SeedPayload 
   const overnightIds: string[] = [];
 
   const restaurantRows: SeedRestaurantRow[] = parsedRestaurants.map((r) => {
-    const flagged = detectPromptInjection(r.description);
+    const flagged = options.detectInjection(r.description);
     if (flagged) {
       injectionFlaggedIds.push(r.id);
     }
@@ -134,8 +132,8 @@ export interface SeedSummary {
 }
 
 /** Upsert all restaurants and dishes inside a single transaction (idempotent on re-run). */
-export async function seedDatabase(db: Database, dataDir?: string): Promise<SeedSummary> {
-  const payload = loadSeedPayload(dataDir);
+export async function seedDatabase(db: Database, options: LoadSeedOptions): Promise<SeedSummary> {
+  const payload = loadSeedPayload(options);
 
   await db.transaction(async (tx) => {
     await tx
@@ -188,29 +186,4 @@ export async function seedDatabase(db: Database, dataDir?: string): Promise<Seed
     closedCount: payload.closedIds.length,
     overnightCount: payload.overnightIds.length,
   };
-}
-
-async function runCli(): Promise<void> {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) {
-    throw new Error('DATABASE_URL environment variable is required to run seed');
-  }
-  const pool = createDbPool(databaseUrl);
-  try {
-    const db = createDb(pool);
-    const summary = await seedDatabase(db);
-    console.log('Seed completed:', JSON.stringify(summary));
-  } finally {
-    await closeDbPool(pool);
-  }
-}
-
-const isMain =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
-
-if (isMain) {
-  runCli().catch((err: unknown) => {
-    console.error('Seed failed:', err);
-    process.exit(1);
-  });
 }

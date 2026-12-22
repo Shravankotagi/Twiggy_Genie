@@ -1,11 +1,12 @@
 import { count, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { closeDbPool, createDb, createDbPool, dishes, restaurants } from '../index.js';
-import { loadSeedPayload, seedDatabase } from '../seed.js';
+import { closeDbPool, createDb, createDbPool, dishes, restaurants } from '@twiggy/db';
+import { loadSeedPayload, seedDatabase } from '@twiggy/db/seed';
+import { detectPromptInjection } from '../sanitize.js';
 
 describe('dataset seed payload verification', () => {
   it('validates 120 restaurants, 3000 dishes, closed, overnight, and injected descriptions', () => {
-    const payload = loadSeedPayload();
+    const payload = loadSeedPayload({ detectInjection: detectPromptInjection });
 
     expect(payload.restaurants).toHaveLength(120);
     expect(payload.dishes).toHaveLength(3000);
@@ -59,8 +60,8 @@ describe.skipIf(!integrationUrl)('idempotent Postgres seed integration', () => {
     const pool = createDbPool(integrationUrl as string);
     try {
       const db = createDb(pool);
-      await seedDatabase(db);
-      await seedDatabase(db);
+      await seedDatabase(db, { detectInjection: detectPromptInjection });
+      await seedDatabase(db, { detectInjection: detectPromptInjection });
 
       const [restCount] = await db.select({ total: count() }).from(restaurants);
       const [dishCount] = await db.select({ total: count() }).from(dishes);
