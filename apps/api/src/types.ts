@@ -1,6 +1,7 @@
 import type { FastifyRequest } from 'fastify';
+import type { Pool } from 'pg';
 import type { Database } from '@twiggy/db';
-import type { SlidingWindowRateLimiter } from '@twiggy/domain';
+import type { DomainRuntimeConfig, SlidingWindowRateLimiter } from '@twiggy/domain';
 
 export interface AuthContext {
   userId: string;
@@ -10,8 +11,10 @@ export interface AuthContext {
 
 export interface ApiPluginOptions {
   db: Database;
+  pool?: Pool;
   internalMcpSecret: string;
   isProd: boolean;
+  domainConfig?: DomainRuntimeConfig;
   evalRateLimiter?: SlidingWindowRateLimiter;
 }
 

@@ -4,8 +4,12 @@ import type { FastifyInstance } from 'fastify';
 import { ZodError } from 'zod';
 import { DomainError } from '@twiggy/domain';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerCartRoutes } from './routes/cart.js';
 import { registerEvalRoutes } from './routes/eval.js';
+import { registerOrderEventRoutes } from './routes/order-events.js';
+import { registerOrderRoutes } from './routes/orders.js';
 import { registerProfileRoutes } from './routes/profile.js';
+import { registerRestaurantRoutes } from './routes/restaurants.js';
 import { registerTokenRoutes } from './routes/tokens.js';
 import type { ApiPluginOptions } from './types.js';
 
@@ -62,4 +66,8 @@ export async function registerApiRoutes(
   registerProfileRoutes(app, opts);
   registerTokenRoutes(app, opts);
   registerEvalRoutes(app, opts);
+  registerRestaurantRoutes(app, opts);
+  registerCartRoutes(app, opts);
+  registerOrderRoutes(app, opts);
+  registerOrderEventRoutes(app, opts);
 }
