@@ -21,6 +21,7 @@
     "pg": "8.23.1"
   },
   "devDependencies": {
+    "@ai-sdk/mcp": "2.0.121",
     "@types/pg": "8.23.1"
   }
 }

@@ -56,18 +56,28 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   if (deps.db) {
+    const internalMcpSecret = deps.internalMcpSecret ?? 'test-secret-do-not-use-in-prod-0000';
+    const webOrigin = deps.webOrigin ?? 'http://localhost:3000';
+
     await registerApiRoutes(app, {
       db: deps.db,
       pool: deps.pool,
-      internalMcpSecret: deps.internalMcpSecret ?? 'test-secret-do-not-use-in-prod-0000',
+      internalMcpSecret,
       isProd: deps.isProd ?? false,
-      webOrigin: deps.webOrigin ?? 'http://localhost:3000',
+      webOrigin,
       domainConfig: deps.domainConfig,
       evalRateLimiter: deps.evalRateLimiter,
     });
-  }
 
-  registerMcpRoutes(app);
+    registerMcpRoutes(app, {
+      db: deps.db,
+      internalMcpSecret,
+      webOrigin,
+      domainConfig: deps.domainConfig,
+    });
+  } else {
+    registerMcpRoutes(app);
+  }
 
   return app;
 }
