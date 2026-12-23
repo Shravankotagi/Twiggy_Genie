@@ -1,6 +1,6 @@
 # Twiggy Genie Progress
 
-**Current Phase:** Phase 4 Complete (Remote `/mcp` Streamable HTTP Server Verified with `@ai-sdk/mcp`)
+**Current Phase:** Phase 5 Genie Web App Built (Live Render/Vercel Deploy Pending User Cloud Setup)
 **Deadline:** 3 days (solo)
 **Target Stack:** Unified Fastify backend on Render + Supabase Postgres (`:5432`) + Next.js on Vercel + Gemini `gemini-3.5-flash-lite`
 **Last Updated:** 2026-12-23
@@ -12,8 +12,9 @@
 - [x] Phase 1: Drizzle 14-table schema + GIN index, `0000_loud_madame_web.sql` applied on Supabase, double idempotent seed verified (`120` restaurants, `3,000` dishes, `0` duplicates)
 - [x] Phase 2: Argon2id auth, cookie+CSRF sessions, profile endpoints, SHA-256 `api_tokens`, HMAC-SHA256 short-lived internal MCP tokens, `POST /api/eval/token`, live Postgres cross-user isolation tests green
 - [x] Phase 3: Domain guardrails, Commerce API routes, `FOR UPDATE SKIP LOCKED` order worker + Postgres `LISTEN/NOTIFY` SSE route, negative safety tests passing (`55c2273`)
-- [x] Phase 4: Stateless `/mcp` Streamable HTTP server (`@modelcontextprotocol/server` v2 + `@modelcontextprotocol/node`) with 8 Zod-validated tools, Origin + Bearer auth, verified end-to-end with `@ai-sdk/mcp` (`2026-07-28` & `2025-era` fallback)
-- [ ] Phase 5: Genie web app & live deployment (Render + Vercel)
+- [x] Phase 4: Stateless `/mcp` Streamable HTTP server with 8 Zod-validated tools, Origin + Bearer auth, verified end-to-end with `@ai-sdk/mcp` (`5be3218`)
+- [x] Phase 5 (Code + Unit Tests + Live Gemini Ping): Chat thread persistence API (`/api/chat/threads`), Next.js BFF proxy (`/api/bff/[...path]`), login/signup/settings pages, streaming `/api/chat` (`gemini-3.5-flash-lite` + `@ai-sdk/mcp`), server-enforced `"yes"` & `>₹2,000` double-confirmation gate, `ToolTrace` (G1), `CartPanel`, live SSE `OrderTracker` (G3)
+- [ ] Phase 5 Deploy Gate: Connect Render (`apps/server`) + Vercel (`apps/web`) and verify live end-to-end
 - [ ] Phase 6: Evals (25–40 intents) & adversarial security tests
 - [ ] Phase 7: Observability, `README.md`, `ARCHITECTURE.md` & clean-clone/live audit
 - [ ] Phase 8: Good-to-have / bonus (only if 0–7 pass)
@@ -28,3 +29,4 @@
 
 - [ADR 001](adr/001-unified-server-no-redis.md): Unified Render backend (`apps/server`) + Supabase Session Pooler (`:5432`) without Redis in v1.
 - [ADR 002](adr/002-mcp-v2-stateless-http.md): Stateless MCP v2 Streamable HTTP (`createMcpHandler` with `2025-era` fallback).
+- [ADR 003](adr/003-genie-server-confirmation-gate.md): Server-side confirmation gate, short-lived internal MCP tokens, and Web BFF proxy.

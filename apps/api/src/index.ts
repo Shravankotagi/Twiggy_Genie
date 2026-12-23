@@ -5,6 +5,7 @@ import { ZodError } from 'zod';
 import { DomainError } from '@twiggy/domain';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerCartRoutes } from './routes/cart.js';
+import { registerChatThreadRoutes } from './routes/chat-threads.js';
 import { registerEvalRoutes } from './routes/eval.js';
 import { registerOrderEventRoutes } from './routes/order-events.js';
 import { registerOrderRoutes } from './routes/orders.js';
@@ -70,4 +71,5 @@ export async function registerApiRoutes(
   registerCartRoutes(app, opts);
   registerOrderRoutes(app, opts);
   registerOrderEventRoutes(app, opts);
+  registerChatThreadRoutes(app, opts);
 }
