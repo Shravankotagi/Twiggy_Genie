@@ -259,8 +259,20 @@ describe.skipIf(!integrationUrl)(
 
         // 8. Worker advances order lifecycle PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED
         const future = new Date(Date.now() + 60_000);
-        await processDueOrderTransitions(db, 0, future); // -> ACCEPTED
-        await processDueOrderTransitions(db, 0, future); // -> PREPARING
+        const advanceTargetOnce = async (): Promise<void> => {
+          for (let tick = 0; tick < 20; tick += 1) {
+            const batch = await processDueOrderTransitions(db, 0, future);
+            if (batch.some((item) => item.orderId === placedOrderId)) {
+              return;
+            }
+            if (batch.length === 0) {
+              throw new Error(`Order ${placedOrderId} had no due transition`);
+            }
+          }
+          throw new Error(`Order ${placedOrderId} did not transition within 20 worker batches`);
+        };
+        await advanceTargetOnce(); // -> ACCEPTED
+        await advanceTargetOnce(); // -> PREPARING
 
         // Cancel in PREPARING must fail
         const cancelLate = await app.inject({
@@ -274,8 +286,8 @@ describe.skipIf(!integrationUrl)(
           'ORDER_CANNOT_CANCEL',
         );
 
-        await processDueOrderTransitions(db, 0, future); // -> OUT_FOR_DELIVERY
-        await processDueOrderTransitions(db, 0, future); // -> DELIVERED
+        await advanceTargetOnce(); // -> OUT_FOR_DELIVERY
+        await advanceTargetOnce(); // -> DELIVERED
 
         const trackRes = await app.inject({
           method: 'GET',
@@ -370,6 +382,6 @@ describe.skipIf(!integrationUrl)(
         await app.close();
         await closeDbPool(pool);
       }
-    }, 90_000);
+    }, 150_000);
   },
 );

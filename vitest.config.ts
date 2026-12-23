@@ -11,11 +11,13 @@ export default defineConfig({
       '@twiggy/db': path.resolve(import.meta.dirname, 'packages/db/src/index.ts'),
       '@twiggy/api': path.resolve(import.meta.dirname, 'apps/api/src/index.ts'),
       '@twiggy/mcp': path.resolve(import.meta.dirname, 'apps/mcp/src/index.ts'),
+      '@twiggy/server': path.resolve(import.meta.dirname, 'apps/server/src/app.ts'),
       '@twiggy/worker': path.resolve(import.meta.dirname, 'apps/worker/src/index.ts'),
     },
   },
   test: {
     environment: 'node',
+    fileParallelism: false,
     include: [
       'packages/**/__tests__/**/*.test.ts',
       'apps/**/__tests__/**/*.test.ts',
