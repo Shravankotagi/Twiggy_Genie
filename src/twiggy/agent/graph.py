@@ -16,6 +16,7 @@ from langgraph.graph import END, START, StateGraph
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import TextContent, Tool
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from twiggy.agent.confirmation_gate import (
     ConfirmAction,
@@ -26,6 +27,16 @@ from twiggy.agent.confirmation_gate import (
 from twiggy.agent.prompt import build_genie_system_prompt
 from twiggy.contracts.auth_profile import ProfileResponse
 from twiggy.contracts.commerce import CartView
+from twiggy.domain.cache_service import (
+    CachedAnswerPayload,
+    CachedDishPlanPayload,
+    build_cache_key,
+    delete_cached_entry,
+    extract_cacheable_entry_from_turn,
+    get_cached_entry,
+    is_cacheable_query,
+    upsert_cached_entry,
+)
 from twiggy.domain.errors import DomainError
 
 
@@ -459,6 +470,157 @@ def _parse_mcp_call_result(result: object) -> tuple[bool, dict[str, object]]:
         return is_err, {"text": text}
 
 
+def _extract_error_message(parsed_output: dict[str, object], fallback: str) -> str:
+    err_obj = parsed_output.get("error")
+    if isinstance(err_obj, dict):
+        msg = err_obj.get("message")
+        if isinstance(msg, str) and msg.strip():
+            return msg.strip()
+    return fallback
+
+
+def _extract_error_code(parsed_output: dict[str, object]) -> str | None:
+    err_obj = parsed_output.get("error")
+    if isinstance(err_obj, dict):
+        code = err_obj.get("code")
+        if isinstance(code, str):
+            return code
+    return None
+
+
+def _format_preview_summary(preview: dict[str, object]) -> str:
+    rest_name = str(preview.get("restaurantName") or "the restaurant")
+    raw_items = preview.get("items")
+    parts: list[str] = []
+    if isinstance(raw_items, list):
+        for item in raw_items:
+            if isinstance(item, dict):
+                qty = item.get("quantity", 1)
+                name = str(item.get("name", "Dish"))
+                line_paise = item.get("lineTotalPaise")
+                price_part = f" (₹{int(line_paise) // 100})" if isinstance(line_paise, int) else ""
+                parts.append(f"{qty}x {name}{price_part}")
+    items_str = ", ".join(parts) if parts else "your selected item"
+    total_paise = preview.get("totalPaise")
+    total_str = f"₹{int(total_paise) // 100}" if isinstance(total_paise, int) else "confirmed total"
+    eta_val = preview.get("etaMinutes")
+    eta_str = f"{eta_val} mins" if isinstance(eta_val, int) else "estimated time"
+    addr = str(preview.get("deliveryAddress") or "your saved address")
+    hv = bool(preview.get("requiresHighValueConfirmation", False))
+    confirm_prompt = (
+        'This order exceeds ₹2,000, so two explicit confirmations are required—reply "yes" '
+        "or click Confirm & Place Order twice to proceed."
+        if hv
+        else 'Reply "yes" or click Confirm & Place Order to place this order.'
+    )
+    return (
+        f"Prepared your order from **{rest_name}**: {items_str}. "
+        f"Total: **{total_str}** · ETA: **{eta_str}** · Delivering to {addr}. "
+        f"{confirm_prompt}"
+    )
+
+
+def _format_placed_order_summary(order: dict[str, object]) -> str:
+    rest_name = str(order.get("restaurantName") or "the restaurant")
+    order_id = str(order.get("id") or "")
+    total_paise = order.get("totalPaise")
+    total_str = f"₹{int(total_paise) // 100}" if isinstance(total_paise, int) else ""
+    eta_val = order.get("etaMinutes")
+    eta_str = f"{eta_val} mins" if isinstance(eta_val, int) else ""
+    status = str(order.get("status") or "PLACED")
+    addr = str(order.get("deliveryAddress") or "your address")
+    return (
+        f"Order confirmed at **{rest_name}** (`{order_id}`)! "
+        f"Total: **{total_str}** · ETA: **{eta_str}** · Status: **{status}** · "
+        f"Delivering to {addr}."
+    )
+
+
+async def _emit_tool_record(
+    *,
+    record: AgentToolCallRecord,
+    on_event: Callable[[dict[str, object]], Awaitable[None]] | None,
+) -> None:
+    if on_event is None:
+        return
+    await on_event(
+        {
+            "type": "tool-input-available",
+            "toolCallId": record.tool_call_id,
+            "toolName": record.tool_name,
+            "input": record.args,
+        }
+    )
+    if record.is_error:
+        await on_event(
+            {
+                "type": "tool-output-error",
+                "toolCallId": record.tool_call_id,
+                "errorText": json.dumps(record.output, ensure_ascii=False),
+            }
+        )
+    else:
+        await on_event(
+            {
+                "type": "tool-output-available",
+                "toolCallId": record.tool_call_id,
+                "output": record.output,
+            }
+        )
+
+
+async def _execute_mcp_tool(
+    *,
+    mcp_session: ClientSession,
+    call_id: str,
+    tool_name: str,
+    args: dict[str, object],
+    on_event: Callable[[dict[str, object]], Awaitable[None]] | None,
+    tool_override_hook: Callable[[str, dict[str, object]], Awaitable[None]] | None = None,
+) -> tuple[bool, dict[str, object], AgentToolCallRecord]:
+    if tool_override_hook is not None:
+        await tool_override_hook(tool_name, args)
+    if on_event is not None:
+        await on_event(
+            {
+                "type": "tool-input-available",
+                "toolCallId": call_id,
+                "toolName": tool_name,
+                "input": args,
+            }
+        )
+    raw_res = await mcp_session.call_tool(tool_name, args)
+    is_err, parsed_output = _parse_mcp_call_result(raw_res)
+    if on_event is not None:
+        if is_err:
+            await on_event(
+                {
+                    "type": "tool-output-error",
+                    "toolCallId": call_id,
+                    "errorText": json.dumps(parsed_output, ensure_ascii=False),
+                }
+            )
+        else:
+            await on_event(
+                {
+                    "type": "tool-output-available",
+                    "toolCallId": call_id,
+                    "output": parsed_output,
+                }
+            )
+    record = AgentToolCallRecord(
+        tool_call_id=call_id,
+        tool_name=tool_name,
+        args=args,
+        output=parsed_output,
+        is_error=is_err,
+    )
+    return is_err, parsed_output, record
+
+
+_MAX_LLM_HISTORY_MESSAGES = 6
+
+
 async def run_genie_turn(
     *,
     mcp_url: str,
@@ -470,11 +632,12 @@ async def run_genie_turn(
     confirm_action: ConfirmAction | None,
     model_name: str,
     model_caller: ModelCaller,
-    max_steps: int = 8,
+    max_steps: int = 6,
     recent_orders: list[str] | None = None,
     current_cart: CartView | None = None,
     on_event: Callable[[dict[str, object]], Awaitable[None]] | None = None,
     tool_override_hook: Callable[[str, dict[str, object]], Awaitable[None]] | None = None,
+    cache_session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> GenieTurnResult:
     """Execute one LangGraph agent turn against /mcp with code-enforced confirmation gate."""
     gate: ConfirmationGateDecision = evaluate_confirmation_gate(
@@ -482,6 +645,54 @@ async def run_genie_turn(
         user_text=user_text,
         confirm_action=confirm_action,
     )
+
+    # Zero-LLM fast-path: Step-1 confirmation on >₹2,000 order via UI button
+    if (
+        confirm_action == "confirm"
+        and gate.next_high_value_confirmed
+        and not gate.allow_place_order
+    ):
+        return GenieTurnResult(
+            assistant_text=(
+                "This order exceeds ₹2,000. Please confirm a second time to send it to the kitchen."
+            ),
+            tool_calls=[],
+            next_pending_confirmation_id=gate_state.pending_confirmation_id,
+            next_pending_high_value=True,
+            next_high_value_confirmed=True,
+            input_tokens=0,
+            output_tokens=0,
+            placed_order=False,
+            retry_sleep_ms=0,
+        )
+
+    cart_is_empty = current_cart is None or not current_cart.items
+    cache_key: str | None = None
+    if cache_session_factory is not None and is_cacheable_query(
+        user_text,
+        cart_is_empty=cart_is_empty,
+        has_pending_confirmation=bool(gate_state.pending_confirmation_id),
+        confirm_action=confirm_action,
+    ):
+        cache_key = build_cache_key(query_text=user_text, profile=profile)
+        async with cache_session_factory() as cache_sess:
+            cached_entry = await get_cached_entry(cache_sess, cache_key=cache_key)
+    else:
+        cached_entry = None
+
+    if isinstance(cached_entry, CachedAnswerPayload):
+        return GenieTurnResult(
+            assistant_text=cached_entry.assistant_text,
+            tool_calls=[],
+            next_pending_confirmation_id=None,
+            next_pending_high_value=False,
+            next_high_value_confirmed=False,
+            input_tokens=0,
+            output_tokens=0,
+            placed_order=False,
+            retry_sleep_ms=0,
+        )
+
     system_instruction = build_genie_system_prompt(
         profile=profile,
         gate_prompt_hint=gate.gate_prompt_hint,
@@ -489,15 +700,16 @@ async def run_genie_turn(
         current_cart=current_cart,
     )
 
+    trimmed_history = history_messages[-_MAX_LLM_HISTORY_MESSAGES:]
     initial_contents: list[types.Content] = [
         types.Content(
             role="user" if role == "user" else "model",
             parts=[types.Part.from_text(text=content)],
         )
-        for role, content in history_messages
+        for role, content in trimmed_history
         if content.strip()
     ]
-    if not history_messages or history_messages[-1] != ("user", user_text):
+    if not trimmed_history or trimmed_history[-1] != ("user", user_text):
         initial_contents.append(
             types.Content(role="user", parts=[types.Part.from_text(text=user_text)])
         )
@@ -508,6 +720,108 @@ async def run_genie_turn(
         ClientSession(read_stream, write_stream) as mcp_session,
     ):
         await mcp_session.initialize()
+
+        # Zero-LLM fast-path: explicit UI Confirm button executes place_order directly over /mcp
+        if (
+            confirm_action in ("confirm", "confirm_high_value")
+            and gate.allow_place_order
+            and gate_state.pending_confirmation_id
+        ):
+            is_err, parsed_out, place_rec = await _execute_mcp_tool(
+                mcp_session=mcp_session,
+                call_id=f"confirm-{uuid.uuid4().hex[:8]}",
+                tool_name="place_order",
+                args={
+                    "confirmationId": gate_state.pending_confirmation_id,
+                    "confirmHighValue": gate.confirm_high_value,
+                },
+                on_event=on_event,
+                tool_override_hook=tool_override_hook,
+            )
+            if not is_err:
+                return GenieTurnResult(
+                    assistant_text=_format_placed_order_summary(parsed_out),
+                    tool_calls=[place_rec],
+                    next_pending_confirmation_id=None,
+                    next_pending_high_value=False,
+                    next_high_value_confirmed=False,
+                    input_tokens=0,
+                    output_tokens=0,
+                    placed_order=True,
+                    retry_sleep_ms=0,
+                )
+            err_code = _extract_error_code(parsed_out)
+            err_msg = _extract_error_message(parsed_out, "Could not place order.")
+            still_pending = (
+                None if err_code == "CONFIRMATION_INVALID" else gate_state.pending_confirmation_id
+            )
+            return GenieTurnResult(
+                assistant_text=err_msg,
+                tool_calls=[place_rec],
+                next_pending_confirmation_id=still_pending,
+                next_pending_high_value=(
+                    still_pending is not None and gate_state.pending_high_value
+                ),
+                next_high_value_confirmed=(
+                    still_pending is not None and gate.next_high_value_confirmed
+                ),
+                input_tokens=0,
+                output_tokens=0,
+                placed_order=False,
+                retry_sleep_ms=0,
+            )
+
+        # Zero-LLM cache hit for common orders: replay add_to_cart + preview_order live via /mcp
+        if isinstance(cached_entry, CachedDishPlanPayload) and cache_key is not None:
+            add_args: dict[str, object] = {
+                "dishId": cached_entry.dish_id,
+                "quantity": cached_entry.quantity,
+            }
+            if cached_entry.max_total_rupees is not None:
+                add_args["maxTotalRupees"] = cached_entry.max_total_rupees
+            add_raw = await mcp_session.call_tool("add_to_cart", add_args)
+            add_err, add_out = _parse_mcp_call_result(add_raw)
+            if not add_err:
+                prev_raw = await mcp_session.call_tool("preview_order", {})
+                prev_err, prev_out = _parse_mcp_call_result(prev_raw)
+                if not prev_err and isinstance(prev_out.get("confirmationId"), str):
+                    add_rec = AgentToolCallRecord(
+                        tool_call_id=f"cache-add-{uuid.uuid4().hex[:8]}",
+                        tool_name="add_to_cart",
+                        args=add_args,
+                        output=add_out,
+                        is_error=False,
+                    )
+                    prev_rec = AgentToolCallRecord(
+                        tool_call_id=f"cache-prev-{uuid.uuid4().hex[:8]}",
+                        tool_name="preview_order",
+                        args={},
+                        output=prev_out,
+                        is_error=False,
+                    )
+                    await _emit_tool_record(record=add_rec, on_event=on_event)
+                    await _emit_tool_record(record=prev_rec, on_event=on_event)
+                    return GenieTurnResult(
+                        assistant_text=_format_preview_summary(prev_out),
+                        tool_calls=[add_rec, prev_rec],
+                        next_pending_confirmation_id=str(prev_out["confirmationId"]),
+                        next_pending_high_value=bool(
+                            prev_out.get("requiresHighValueConfirmation", False)
+                        ),
+                        next_high_value_confirmed=False,
+                        input_tokens=0,
+                        output_tokens=0,
+                        placed_order=False,
+                        retry_sleep_ms=0,
+                    )
+                # Clean up cart before falling back to LLM if preview failed
+                await mcp_session.call_tool(
+                    "add_to_cart", {"dishId": cached_entry.dish_id, "quantity": 0}
+                )
+            if cache_session_factory is not None:
+                async with cache_session_factory() as del_sess:
+                    await delete_cached_entry(del_sess, cache_key=cache_key)
+
         listed = await mcp_session.list_tools()
         withheld_tools: set[str] = set()
         if not gate.allow_place_order:
@@ -569,46 +883,15 @@ async def run_genie_turn(
                         "confirmationId": pending_conf,
                         "confirmHighValue": gate.confirm_high_value,
                     }
-                if tool_override_hook is not None:
-                    await tool_override_hook(fc.name, effective_args)
-                if on_event is not None:
-                    await on_event(
-                        {
-                            "type": "tool-input-available",
-                            "toolCallId": fc.call_id,
-                            "toolName": fc.name,
-                            "input": effective_args,
-                        }
-                    )
-
-                raw_res = await mcp_session.call_tool(fc.name, effective_args)
-                is_err, parsed_output = _parse_mcp_call_result(raw_res)
-                if on_event is not None:
-                    if is_err:
-                        await on_event(
-                            {
-                                "type": "tool-output-error",
-                                "toolCallId": fc.call_id,
-                                "errorText": json.dumps(parsed_output, ensure_ascii=False),
-                            }
-                        )
-                    else:
-                        await on_event(
-                            {
-                                "type": "tool-output-available",
-                                "toolCallId": fc.call_id,
-                                "output": parsed_output,
-                            }
-                        )
-                recorded.append(
-                    AgentToolCallRecord(
-                        tool_call_id=fc.call_id,
-                        tool_name=fc.name,
-                        args=effective_args,
-                        output=parsed_output,
-                        is_error=is_err,
-                    )
+                is_err, parsed_output, rec = await _execute_mcp_tool(
+                    mcp_session=mcp_session,
+                    call_id=fc.call_id,
+                    tool_name=fc.name,
+                    args=effective_args,
+                    on_event=on_event,
+                    tool_override_hook=tool_override_hook,
                 )
+                recorded.append(rec)
                 if not is_err:
                     if fc.name == "add_to_cart":
                         pending_conf = None
@@ -676,8 +959,21 @@ async def run_genie_turn(
             }
         )
 
+    final_text = final_state["assistant_text"] or "Done."
+    if cache_session_factory is not None and cache_key is not None:
+        entry = extract_cacheable_entry_from_turn(final_state["tool_calls"], final_text)
+        if entry is not None:
+            async with cache_session_factory() as cache_write_sess:
+                await upsert_cached_entry(
+                    cache_write_sess,
+                    cache_key=cache_key,
+                    query_text=user_text,
+                    profile=profile,
+                    entry=entry,
+                )
+
     return GenieTurnResult(
-        assistant_text=final_state["assistant_text"] or "Done.",
+        assistant_text=final_text,
         tool_calls=final_state["tool_calls"],
         next_pending_confirmation_id=final_state["pending_confirmation_id"],
         next_pending_high_value=final_state["pending_high_value"],

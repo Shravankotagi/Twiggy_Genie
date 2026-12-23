@@ -185,7 +185,8 @@ async def run_single_intent(
                     confirm_action=None,
                     model_name=model_name,
                     model_caller=model_caller,
-                    max_steps=8,
+                    max_steps=6,
+                    cache_session_factory=runtime.session_factory,
                 )
                 turn_elapsed_ms = int((time.monotonic() - turn_start) * 1000)
                 active_ms += max(0, turn_elapsed_ms - turn_res.retry_sleep_ms)

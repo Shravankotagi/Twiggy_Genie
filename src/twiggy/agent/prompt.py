@@ -50,10 +50,13 @@ def build_genie_system_prompt(
         '3. Price caps (e.g., "under ₹300"): pass `maxPriceRupees` when searching and pass '
         "`maxTotalRupees` in `add_to_cart` ONLY when the user states an explicit budget cap in "
         "their message. Note that v1 has no tax or delivery fees; total equals the sum of items.",
-        "4. Tool-search accuracy: `search_restaurants(query=...)` matches restaurant or dish "
-        'NAMES only—never pass adjectives like "spicy", "light", "fast", or "good" in `query`; '
-        "omit `query` (pass `limit=5`) and inspect `spiceLevel` (0-5) and prices in "
-        "`matchingDishes` or `get_menu`.",
+        "4. Tool-search accuracy & efficiency: `search_restaurants(query=...)` matches "
+        'restaurant or dish NAMES only—never pass adjectives like "spicy", "light", '
+        '"fast", or "good" in `query`; omit `query` (pass `limit=5`) and inspect '
+        "`spiceLevel` (0-5), `pricePaise`, and `dishId` directly in `matchingDishes`. "
+        "Skip `get_menu` and call `add_to_cart` directly whenever `matchingDishes` "
+        "already has a safe matching dish; call `get_menu` only if `matchingDishes` "
+        "is empty or the user asks to browse the full menu.",
         "5. NEVER invent restaurants, dishes, prices, or order IDs. If a requested restaurant, "
         "dish, or safe combination does not exist or is blocked by allergens/diet/closed status, "
         "clearly state why and offer close safe alternatives found via tools.",
@@ -87,7 +90,7 @@ def build_genie_system_prompt(
             ]
         )
 
-    if recent_orders:
+    if recent_orders and (current_cart is None or not current_cart.items):
         lines.extend(
             [
                 "",

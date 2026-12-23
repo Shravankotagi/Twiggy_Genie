@@ -136,8 +136,13 @@ async def post_chat(
         )
         history = []
 
-    recent_orders = await get_recent_order_preferences(session, user_id=auth.user_id, limit=5)
     current_cart = await view_cart(session, user_id=auth.user_id, config=runtime.domain_config)
+    recent_orders = (
+        []
+        if current_cart.items
+        else await get_recent_order_preferences(session, user_id=auth.user_id, limit=5)
+    )
+    has_model_override = getattr(request.app.state, "model_caller_override", None) is not None
 
     req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
     internal_token = mint_internal_mcp_token(
@@ -184,6 +189,7 @@ async def post_chat(
                     recent_orders=recent_orders,
                     current_cart=current_cart,
                     on_event=_emit,
+                    cache_session_factory=None if has_model_override else runtime.session_factory,
                 )
             finally:
                 await queue.put(None)
