@@ -13,7 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twiggy.agent.confirmation_gate import ConfirmAction, ConfirmationGateState
-from twiggy.agent.graph import GenieTurnResult, GoogleGenaiCaller, ModelCaller, run_genie_turn
+from twiggy.agent.graph import (
+    GenieTurnResult,
+    GoogleGenaiCaller,
+    GroqCaller,
+    ModelCaller,
+    run_genie_turn,
+)
 from twiggy.api.deps import AppRuntime, get_db_session, get_runtime, require_auth
 from twiggy.config import mint_internal_mcp_token
 from twiggy.contracts.commerce import AppendChatTurnRequest, ToolTraceEntryDto
@@ -62,6 +68,29 @@ def _sse_line(payload: dict[str, object] | str) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
+def _flatten_exception_messages(err: BaseException) -> list[str]:
+    if isinstance(err, BaseExceptionGroup):
+        msgs: list[str] = []
+        for sub in err.exceptions:
+            msgs.extend(_flatten_exception_messages(sub))
+        return msgs
+    return [str(err)] if str(err) else []
+
+
+def _format_chat_error(err: BaseException) -> str:
+    """Unwrap TaskGroup / ExceptionGroup wrappers into clean user-facing chat error text."""
+    leaves = _flatten_exception_messages(err)
+    combined = " | ".join(leaves).strip() or "Chat turn failed"
+    low = combined.lower()
+    if any(tok in low for tok in ("429", "rate limit", "quota", "resource_exhausted")):
+        return (
+            "Genie's AI service hit a rate or quota limit. Please wait a few seconds and try again."
+        )
+    if any(tok in low for tok in ("503", "unavailable", "high demand", "timeout")):
+        return "Genie's AI service is temporarily busy. Please try your message again."
+    return combined[:240]
+
+
 @router.post("/chat")
 async def post_chat(
     payload: ChatRequestPayload,
@@ -70,15 +99,19 @@ async def post_chat(
     runtime: AppRuntime = Depends(get_runtime),
     session: AsyncSession = Depends(get_db_session),
 ) -> StreamingResponse:
-    """Execute one LangGraph + google-genai Genie turn over /mcp and stream UIMessageChunks."""
+    """Execute one LangGraph Genie turn over /mcp and stream UIMessageChunks."""
     if not runtime.chat_rate_limiter.check(str(auth.user_id)):
         raise DomainError("RATE_LIMITED", "Too many chat requests. Please wait a moment.", 429)
 
     model_caller: ModelCaller | None = getattr(request.app.state, "model_caller_override", None)
+    active_model = runtime.gemini_model
     if model_caller is None:
-        if not runtime.google_api_key:
-            raise DomainError("CONFLICT", "GOOGLE_GENERATIVE_AI_API_KEY not configured", 503)
-        model_caller = GoogleGenaiCaller(api_key=runtime.google_api_key)
+        provider, api_key, active_model = runtime.resolve_llm()
+        model_caller = (
+            GroqCaller(api_key=api_key)
+            if provider == "groq"
+            else GoogleGenaiCaller(api_key=api_key)
+        )
 
     client_history = _extract_history(payload.messages)
     user_text = ""
@@ -144,7 +177,7 @@ async def post_chat(
                     user_text=user_text,
                     gate_state=gate_state,
                     confirm_action=payload.confirmAction,
-                    model_name=runtime.gemini_model,
+                    model_name=active_model,
                     model_caller=model_caller,
                     recent_orders=recent_orders,
                     on_event=_emit,
@@ -209,7 +242,7 @@ async def post_chat(
                 turn_task.cancel()
                 with contextlib.suppress(BaseException):
                     await turn_task
-            yield _sse_line({"type": "error", "errorText": str(err) or "Chat turn failed"})
+            yield _sse_line({"type": "error", "errorText": _format_chat_error(err)})
             yield _sse_line("[DONE]")
 
     return StreamingResponse(

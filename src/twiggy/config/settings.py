@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     GOOGLE_GENERATIVE_AI_API_KEY: SecretStr | None = None
     GEMINI_MODEL: str = Field(default="gemini-3.5-flash-lite", min_length=1)
 
+    LLM_PROVIDER: Literal["auto", "groq", "gemini"] = "auto"
+    GROQ_API_KEY: SecretStr | None = None
+    GROQ_MODEL: str = Field(default="openai/gpt-oss-120b", min_length=1)
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

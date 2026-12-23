@@ -29,12 +29,17 @@ def create_production_app() -> FastAPI:
         internal_mcp_secret=settings.MCP_INTERNAL_TOKEN_SECRET.get_secret_value(),
         web_origin=settings.WEB_ORIGIN,
         is_prod=settings.NODE_ENV == "production",
+        llm_provider=settings.LLM_PROVIDER,
         google_api_key=(
             settings.GOOGLE_GENERATIVE_AI_API_KEY.get_secret_value()
             if settings.GOOGLE_GENERATIVE_AI_API_KEY is not None
             else None
         ),
         gemini_model=settings.GEMINI_MODEL,
+        groq_api_key=(
+            settings.GROQ_API_KEY.get_secret_value() if settings.GROQ_API_KEY is not None else None
+        ),
+        groq_model=settings.GROQ_MODEL,
         domain_config=DomainRuntimeConfig(
             enforce_open_hours=settings.ENFORCE_OPEN_HOURS,
             eta_road_factor=settings.ETA_ROAD_FACTOR,

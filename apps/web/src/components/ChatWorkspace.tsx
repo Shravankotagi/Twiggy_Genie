@@ -444,6 +444,10 @@ export function ChatWorkspace() {
               const liveTraces = uiMessageToToolTrace(msg);
               const traceEntries = liveTraces.length > 0 ? liveTraces : (savedTraces[msg.id] ?? []);
 
+              if (!isUser && !textContent.trim() && traceEntries.length === 0 && !isBusy) {
+                return null;
+              }
+
               return (
                 <div
                   key={msg.id}

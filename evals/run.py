@@ -11,7 +11,7 @@ import time
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import httpx
 import httpx2
@@ -26,7 +26,7 @@ from evals.judge import (
     judge_intent_run,
 )
 from twiggy.agent.confirmation_gate import ConfirmationGateState
-from twiggy.agent.graph import GoogleGenaiCaller, run_genie_turn
+from twiggy.agent.graph import GoogleGenaiCaller, GroqCaller, ModelCaller, run_genie_turn
 from twiggy.api.deps import AppRuntime
 from twiggy.config import get_settings
 from twiggy.db import Order, create_db_engine, create_session_factory
@@ -131,7 +131,7 @@ async def run_single_intent(
     base_url: str,
     runtime: AppRuntime,
     model_name: str,
-    model_caller: GoogleGenaiCaller,
+    model_caller: ModelCaller,
     intent: EvalIntent,
 ) -> IntentJudgeResult:
     start_ms = time.monotonic()
@@ -279,12 +279,10 @@ async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=40)
     parser.add_argument("--ids", type=str, default="")
+    parser.add_argument("--provider", choices=["auto", "groq", "gemini"], default=None)
     args = parser.parse_args()
 
     settings = get_settings()
-    if settings.GOOGLE_GENERATIVE_AI_API_KEY is None:
-        raise RuntimeError("GOOGLE_GENERATIVE_AI_API_KEY is required in .env")
-    api_key = settings.GOOGLE_GENERATIVE_AI_API_KEY.get_secret_value()
     db_url = settings.DATABASE_URL.get_secret_value()
 
     all_intents = await asyncio.to_thread(_load_intents_file, args.limit)
@@ -293,21 +291,36 @@ async def main() -> None:
     selected = [i for i in all_intents if str(i.id) in id_filter] if id_filter else all_intents
 
     engine = create_db_engine(db_url)
+    selected_provider = cast(
+        Literal["auto", "groq", "gemini"], args.provider or settings.LLM_PROVIDER
+    )
     runtime = AppRuntime(
         database_url=db_url,
         engine=engine,
         session_factory=create_session_factory(engine),
         internal_mcp_secret=settings.MCP_INTERNAL_TOKEN_SECRET.get_secret_value(),
         web_origin=settings.WEB_ORIGIN,
-        google_api_key=api_key,
+        llm_provider=selected_provider,
+        google_api_key=(
+            settings.GOOGLE_GENERATIVE_AI_API_KEY.get_secret_value()
+            if settings.GOOGLE_GENERATIVE_AI_API_KEY is not None
+            else None
+        ),
         gemini_model=settings.GEMINI_MODEL,
+        groq_api_key=(
+            settings.GROQ_API_KEY.get_secret_value() if settings.GROQ_API_KEY is not None else None
+        ),
+        groq_model=settings.GROQ_MODEL,
     )
+    provider, api_key, active_model = runtime.resolve_llm()
     app = build_app(runtime=runtime)
     port = _find_free_port()
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     serve_task = asyncio.create_task(server.serve())
     base_url = f"http://127.0.0.1:{port}"
-    model_caller = GoogleGenaiCaller(api_key=api_key)
+    model_caller: ModelCaller = (
+        GroqCaller(api_key=api_key) if provider == "groq" else GoogleGenaiCaller(api_key=api_key)
+    )
     results: list[IntentJudgeResult] = []
 
     try:
@@ -324,7 +337,7 @@ async def main() -> None:
                 res = await run_single_intent(
                     base_url=base_url,
                     runtime=runtime,
-                    model_name=settings.GEMINI_MODEL,
+                    model_name=active_model,
                     model_caller=model_caller,
                     intent=intent,
                 )
@@ -337,7 +350,7 @@ async def main() -> None:
                     flush=True,
                 )
             except Exception as err:
-                msg = str(err)
+                msg = _flatten_error_text(err)
                 results.append(
                     IntentJudgeResult(
                         id=intent.id,
@@ -382,8 +395,8 @@ async def main() -> None:
     if not id_filter:
         report_payload: dict[str, object] = {
             "runDate": run_date,
-            "stack": "Python (FastAPI + FastMCP + LangGraph + google-genai)",
-            "model": settings.GEMINI_MODEL,
+            "stack": f"Python (FastAPI + MCPServer + LangGraph + {provider})",
+            "model": active_model,
             "totalIntents": total,
             "passed": passed_count,
             "taskSuccessRate": round((passed_count / max(1, total)) * 100, 1),
@@ -397,10 +410,10 @@ async def main() -> None:
             "results": [asdict(r) for r in results],
         }
         lines = [
-            "# Twiggy Genie Evaluation Report (Python LangGraph + google-genai)",
+            f"# Twiggy Genie Evaluation Report (Python LangGraph + {provider})",
             "",
             f"- **Date:** {run_date}",
-            f"- **Model:** `{settings.GEMINI_MODEL}`",
+            f"- **Model:** `{active_model}`",
             (
                 f"- **Intents Evaluated:** {total} "
                 "(40 from `data/intents.json` + 1 Mumbai >₹2,000 test)"

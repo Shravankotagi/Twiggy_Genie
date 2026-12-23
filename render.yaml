@@ -19,6 +19,12 @@ services:
         generateValue: true
       - key: WEB_ORIGIN
         sync: false
+      - key: LLM_PROVIDER
+        value: auto
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
       - key: GOOGLE_GENERATIVE_AI_API_KEY
         sync: false
       - key: GEMINI_MODEL

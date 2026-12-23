@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Final, Literal
 
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -28,8 +28,11 @@ class AppRuntime:
     internal_mcp_secret: str
     web_origin: str
     is_prod: bool = False
+    llm_provider: Literal["auto", "groq", "gemini"] = "auto"
     google_api_key: str | None = None
     gemini_model: str = "gemini-3.5-flash-lite"
+    groq_api_key: str | None = None
+    groq_model: str = "openai/gpt-oss-120b"
     domain_config: DomainRuntimeConfig = field(default_factory=DomainRuntimeConfig)
     eval_rate_limiter: SlidingWindowRateLimiter = field(
         default_factory=lambda: SlidingWindowRateLimiter(max_requests=60, window_seconds=60.0)
@@ -46,6 +49,20 @@ class AppRuntime:
     token_rate_limiter: SlidingWindowRateLimiter = field(
         default_factory=lambda: SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
     )
+
+    def resolve_llm(self) -> tuple[Literal["groq", "gemini"], str, str]:
+        """Resolve active LLM provider, API key, and model name from runtime configuration."""
+        if self.llm_provider == "groq" or (self.llm_provider == "auto" and self.groq_api_key):
+            if not self.groq_api_key:
+                raise DomainError("CONFLICT", "GROQ_API_KEY not configured", 503)
+            return ("groq", self.groq_api_key, self.groq_model)
+        if self.google_api_key:
+            return ("gemini", self.google_api_key, self.gemini_model)
+        raise DomainError(
+            "CONFLICT",
+            "No LLM API key configured (set GROQ_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY)",
+            503,
+        )
 
 
 def get_client_ip(request: Request, *, trust_proxy: bool) -> str:

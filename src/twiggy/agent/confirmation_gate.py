@@ -106,7 +106,9 @@ def evaluate_confirmation_gate(
         confirm_high_value=state.pending_high_value,
         next_high_value_confirmed=state.pending_high_value,
         gate_prompt_hint=(
-            "The user explicitly confirmed the preview. You may call place_order now if "
-            "they asked to place the order."
+            f"The user explicitly confirmed preview '{state.pending_confirmation_id}'. "
+            f"Call `place_order(confirmationId='{state.pending_confirmation_id}', "
+            f"confirmHighValue={str(state.pending_high_value).lower()})` NOW. "
+            "Do NOT call `preview_order` or `add_to_cart`."
         ),
     )

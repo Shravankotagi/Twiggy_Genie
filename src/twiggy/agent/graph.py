@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol, TypedDict, cast
 
+import httpx
 import httpx2
 from google import genai
 from google.genai import types
@@ -22,6 +25,7 @@ from twiggy.agent.confirmation_gate import (
 )
 from twiggy.agent.prompt import build_genie_system_prompt
 from twiggy.contracts.auth_profile import ProfileResponse
+from twiggy.domain.errors import DomainError
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,11 +77,24 @@ class GoogleGenaiCaller:
             tools=tools_arg,
             temperature=0.1,
         )
-        response = await self._client.aio.models.generate_content(
-            model=model,
-            contents=cast(list[types.Content | str], contents),
-            config=config,
-        )
+        response = None
+        for attempt in range(2):
+            try:
+                response = await self._client.aio.models.generate_content(
+                    model=model,
+                    contents=cast(list[types.Content | str], contents),
+                    config=config,
+                )
+                break
+            except Exception as err:
+                msg = str(err).lower()
+                if attempt == 0 and any(
+                    tok in msg for tok in ("503", "unavailable", "high demand")
+                ):
+                    await asyncio.sleep(2.0)
+                    continue
+                raise
+        assert response is not None
         calls: list[ModelFunctionCall] = []
         for fc in response.function_calls or []:
             raw_args = dict(fc.args) if fc.args else {}
@@ -98,6 +115,229 @@ class GoogleGenaiCaller:
             input_tokens=in_tok,
             output_tokens=out_tok,
             raw_content=raw_content,
+        )
+
+
+def _parse_reset_seconds(raw_val: str | None) -> float | None:
+    if not raw_val:
+        return None
+    val = raw_val.strip().lower()
+    if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", val):
+        return float(val)
+    match = re.fullmatch(r"(?:(\d+)m)?([0-9]+(?:\.[0-9]+)?)s", val)
+    if match:
+        mins = float(match.group(1) or 0)
+        secs = float(match.group(2))
+        return mins * 60.0 + secs
+    return None
+
+
+def _contents_to_openai_messages(
+    system_instruction: str, contents: list[types.Content]
+) -> list[dict[str, object]]:
+    messages: list[dict[str, object]] = [{"role": "system", "content": system_instruction}]
+    for content in contents:
+        parts = content.parts or []
+        fn_responses = [p.function_response for p in parts if p.function_response is not None]
+        if fn_responses:
+            for idx, fr in enumerate(fn_responses):
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": fr.id or f"call_{idx}",
+                        "content": json.dumps(fr.response or {}),
+                    }
+                )
+            continue
+
+        text_chunks = [p.text for p in parts if p.text]
+        fn_calls = [p.function_call for p in parts if p.function_call is not None]
+        if content.role == "model":
+            msg: dict[str, object] = {
+                "role": "assistant",
+                "content": ("\n".join(text_chunks) if text_chunks else None),
+            }
+            if fn_calls:
+                msg["tool_calls"] = [
+                    {
+                        "id": fc.id or f"call_{idx}",
+                        "type": "function",
+                        "function": {
+                            "name": str(fc.name or ""),
+                            "arguments": json.dumps(dict(fc.args or {})),
+                        },
+                    }
+                    for idx, fc in enumerate(fn_calls)
+                ]
+            messages.append(msg)
+        else:
+            joined = "\n".join(text_chunks).strip()
+            if joined:
+                messages.append({"role": "user", "content": joined})
+    return messages
+
+
+def _declarations_to_openai_tools(
+    tool_declarations: list[types.FunctionDeclaration],
+) -> list[dict[str, object]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": decl.name,
+                "description": decl.description or "",
+                "parameters": dict(
+                    decl.parameters_json_schema or {"type": "object", "properties": {}}
+                ),
+            },
+        }
+        for decl in tool_declarations
+    ]
+
+
+class GroqCaller:
+    """Async Groq OpenAI-compatible Chat Completions caller supporting native tool calling."""
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        base_url: str = "https://api.groq.com/openai/v1",
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._endpoint = f"{base_url.rstrip('/')}/chat/completions"
+        self._http_client = http_client
+
+    async def _post_completion(self, payload: dict[str, object]) -> httpx.Response:
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        if self._http_client is not None:
+            return await self._http_client.post(
+                self._endpoint, headers=headers, json=payload, timeout=45.0
+            )
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            return await client.post(self._endpoint, headers=headers, json=payload)
+
+    async def generate(
+        self,
+        *,
+        model: str,
+        system_instruction: str,
+        contents: list[types.Content],
+        tool_declarations: list[types.FunctionDeclaration],
+    ) -> ModelStepResponse:
+        payload: dict[str, object] = {
+            "model": model,
+            "messages": _contents_to_openai_messages(system_instruction, contents),
+            "temperature": 0.1,
+        }
+        if tool_declarations:
+            payload["tools"] = _declarations_to_openai_tools(tool_declarations)
+            payload["tool_choice"] = "auto"
+
+        resp: httpx.Response | None = None
+        retried_tool_validation = False
+        for attempt in range(4):
+            try:
+                resp = await self._post_completion(payload)
+            except (httpx.TimeoutException, httpx.ConnectError) as err:
+                if attempt < 2:
+                    await asyncio.sleep(1.5 * (attempt + 1))
+                    continue
+                raise DomainError("CONFLICT", f"Groq connection failed: {err}", 503) from err
+
+            if resp.status_code == 400 and not retried_tool_validation:
+                err_low = resp.text.lower()
+                if "not in request.tools" in err_low or "tool call validation failed" in err_low:
+                    retried_tool_validation = True
+                    enabled_names = ", ".join(str(d.name) for d in tool_declarations) or "none"
+                    msgs = list(cast(list[dict[str, object]], payload["messages"]))
+                    msgs.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "SYSTEM CORRECTION: Your last tool call was blocked because that "
+                                f"tool is disabled for this step. Enabled tools right now: "
+                                f"[{enabled_names}]. Follow the SERVER GATE STATUS and either call "
+                                "one of the enabled tools or reply directly in plain text."
+                            ),
+                        }
+                    )
+                    payload = {**payload, "messages": msgs}
+                    continue
+
+            if resp.status_code == 429 and attempt < 3:
+                wait_s = (
+                    _parse_reset_seconds(resp.headers.get("retry-after"))
+                    or _parse_reset_seconds(resp.headers.get("x-ratelimit-reset-tokens"))
+                    or (3.0 * (attempt + 1))
+                )
+                if wait_s <= 35.0:
+                    await asyncio.sleep(wait_s + 0.5)
+                    continue
+            if resp.status_code in {502, 503, 504} and attempt < 2:
+                await asyncio.sleep(2.0 * (attempt + 1))
+                continue
+            break
+
+        assert resp is not None
+        if resp.status_code >= 400:
+            detail = resp.text
+            try:
+                err_json = resp.json()
+                if isinstance(err_json, dict) and isinstance(err_json.get("error"), dict):
+                    detail = str(err_json["error"].get("message", detail))
+            except ValueError:
+                pass
+            if resp.status_code == 429:
+                raise DomainError(
+                    "RATE_LIMITED",
+                    f"Groq rate limit reached: {detail[:240]}",
+                    429,
+                )
+            raise DomainError(
+                "CONFLICT",
+                f"Groq API error ({resp.status_code}): {detail[:240]}",
+                502,
+            )
+
+        data = cast(dict[str, object], resp.json())
+        choices = cast(list[dict[str, object]], data.get("choices") or [])
+        message = cast(dict[str, object], choices[0].get("message") or {}) if choices else {}
+        text = str(message.get("content") or "")
+
+        calls: list[ModelFunctionCall] = []
+        raw_calls = cast(list[dict[str, object]], message.get("tool_calls") or [])
+        for tc in raw_calls:
+            fn = cast(dict[str, object], tc.get("function") or {})
+            raw_args_str = str(fn.get("arguments") or "{}")
+            try:
+                parsed_args = json.loads(raw_args_str)
+            except ValueError:
+                parsed_args = {}
+            args_dict = (
+                cast(dict[str, object], parsed_args) if isinstance(parsed_args, dict) else {}
+            )
+            calls.append(
+                ModelFunctionCall(
+                    call_id=str(tc.get("id") or uuid.uuid4()),
+                    name=str(fn.get("name") or ""),
+                    args=args_dict,
+                )
+            )
+
+        usage = cast(dict[str, object], data.get("usage") or {})
+        in_tok = int(cast(int, usage.get("prompt_tokens") or 0))
+        out_tok = int(cast(int, usage.get("completion_tokens") or 0))
+        return ModelStepResponse(
+            text=text,
+            function_calls=calls,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            raw_content=None,
         )
 
 
@@ -134,6 +374,38 @@ class _GenieGraphState(TypedDict):
     pending_high_value: bool
     high_value_confirmed: bool
     placed_order: bool
+
+
+def _compact_tool_response_for_llm(
+    tool_name: str, parsed_output: dict[str, object]
+) -> dict[str, object]:
+    """Keep full tool outputs for UI/traces while capping large payloads for LLM TPM limits."""
+    if tool_name == "search_restaurants":
+        raw_rests = parsed_output.get("restaurants")
+        if isinstance(raw_rests, list):
+            compact_rests: list[object] = []
+            for r in raw_rests[:5]:
+                if isinstance(r, dict):
+                    rc = dict(r)
+                    dishes = rc.get("matchingDishes")
+                    if isinstance(dishes, list) and len(dishes) > 3:
+                        rc["matchingDishes"] = dishes[:3]
+                    compact_rests.append(rc)
+                else:
+                    compact_rests.append(r)
+            trimmed = dict(parsed_output)
+            trimmed["restaurants"] = compact_rests
+            if len(raw_rests) > 5:
+                trimmed["truncatedForContext"] = len(raw_rests) - 5
+            return trimmed
+    if tool_name == "get_menu":
+        raw_dishes = parsed_output.get("dishes")
+        if isinstance(raw_dishes, list) and len(raw_dishes) > 12:
+            trimmed = dict(parsed_output)
+            trimmed["dishes"] = list(raw_dishes[:12])
+            trimmed["truncatedForContext"] = len(raw_dishes) - 12
+            return trimmed
+    return parsed_output
 
 
 def _mcp_tool_to_declaration(tool: Tool) -> types.FunctionDeclaration:
@@ -213,11 +485,9 @@ async def run_genie_turn(
         withheld_tools: set[str] = set()
         if not gate.allow_place_order:
             withheld_tools.add("place_order")
-        # Keep the active high-value preview intact between 1st and 2nd confirmation
-        if gate.next_high_value_confirmed and not gate.allow_place_order:
+        # Keep active preview intact during confirmation turns (prevents re-preview loops)
+        if gate.allow_place_order or gate.next_high_value_confirmed:
             withheld_tools.update({"add_to_cart", "preview_order"})
-        elif gate.allow_place_order and gate_state.pending_high_value:
-            withheld_tools.add("preview_order")
         allowed_tools = [t for t in listed.tools if t.name not in withheld_tools]
         declarations = [_mcp_tool_to_declaration(t) for t in allowed_tools]
 
@@ -236,7 +506,13 @@ async def run_genie_turn(
                 if step_res.text:
                     model_parts.append(types.Part.from_text(text=step_res.text))
                 for fc in step_res.function_calls:
-                    model_parts.append(types.Part.from_function_call(name=fc.name, args=fc.args))
+                    model_parts.append(
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                id=fc.call_id, name=fc.name, args=fc.args
+                            )
+                        )
+                    )
                 if model_parts:
                     next_contents.append(types.Content(role="model", parts=model_parts))
 
@@ -324,7 +600,7 @@ async def run_genie_turn(
                 resp_parts.append(
                     types.Part.from_function_response(
                         name=fc.name,
-                        response=parsed_output,
+                        response=_compact_tool_response_for_llm(fc.name, parsed_output),
                         id=fc.call_id,
                     )
                 )
