@@ -96,6 +96,14 @@ async def _load_and_validate_cart(
             409,
         )
 
+    if restaurant.city.lower() != profile.city.lower():
+        raise DomainError(
+            "CONFLICT",
+            f"{sanitize_catalog_text(restaurant.name, 80)} is in {restaurant.city}, "
+            f"outside your profile city {profile.city}. Clear cart first.",
+            409,
+        )
+
     effective_diet = tighten_diet(
         cast(DietType, profile.diet), cast(DietType | None, cart.override_diet)
     )

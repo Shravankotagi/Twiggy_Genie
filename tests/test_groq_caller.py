@@ -163,3 +163,38 @@ async def test_resolve_llm_and_taskgroup_error_unwrapping() -> None:
     msg = _format_chat_error(wrapped_429)
     assert "TaskGroup" not in msg
     assert "rate or quota limit" in msg.lower()
+
+
+async def test_groq_caller_falls_back_when_daily_requests_exhausted() -> None:
+    seen_models: list[str] = []
+    with respx.mock(assert_all_called=True) as mock:
+        route = mock.post("https://api.groq.com/openai/v1/chat/completions")
+
+        def _responder(request: httpx.Request) -> httpx.Response:
+            body = cast(dict[str, object], json.loads(request.content.decode()))
+            seen_models.append(str(body.get("model")))
+            if len(seen_models) == 1:
+                return httpx.Response(
+                    429,
+                    headers={"x-ratelimit-remaining-requests": "0", "retry-after": "3600"},
+                    json={"error": {"message": "RPD exhausted"}},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"role": "assistant", "content": "Switched cleanly!"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 4},
+                },
+            )
+
+        route.side_effect = _responder
+        async with httpx.AsyncClient() as client:
+            caller = GroqCaller("gsk_test_dummy", http_client=client)
+            res = await caller.generate(
+                model="openai/gpt-oss-120b",
+                system_instruction="sys",
+                contents=[types.Content(role="user", parts=[types.Part.from_text(text="hi")])],
+                tool_declarations=[],
+            )
+    assert seen_models == ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
+    assert res.text == "Switched cleanly!"

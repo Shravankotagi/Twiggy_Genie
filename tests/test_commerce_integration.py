@@ -7,10 +7,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, update
 
 from twiggy.api.deps import AppRuntime
-from twiggy.db import Dish, Restaurant, create_db_engine, create_session_factory
+from twiggy.db import Dish, Order, Restaurant, create_db_engine, create_session_factory
 from twiggy.server.app import build_app
 from twiggy.worker.processor import process_due_order_transitions
 
@@ -174,6 +174,15 @@ async def test_commerce_guardrails_confirmations_high_value_and_worker() -> None
         assert fake.status_code == 409
 
         # 7. Worker advances order lifecycle PLACED -> ... -> DELIVERED
+        # Clear any unrelated stale timers so worker advances our test order deterministically
+        async with session_factory() as prep_sess:
+            await prep_sess.execute(
+                update(Order)
+                .where(Order.id != uuid.UUID(placed_order_id))
+                .values(next_transition_at=None)
+            )
+            await prep_sess.commit()
+
         future = datetime.now(UTC) + timedelta(minutes=2)
 
         async def advance_once() -> None:

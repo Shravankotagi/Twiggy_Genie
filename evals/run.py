@@ -134,7 +134,6 @@ async def run_single_intent(
     model_caller: ModelCaller,
     intent: EvalIntent,
 ) -> IntentJudgeResult:
-    start_ms = time.monotonic()
     async with httpx.AsyncClient(timeout=30.0) as http:
         tok_res = await http.post(f"{base_url}/api/eval/token", json=intent.profile)
         if tok_res.status_code != 200:
@@ -161,6 +160,7 @@ async def run_single_intent(
     gate_state = ConfirmationGateState(None, False, False)
     total_in = 0
     total_out = 0
+    active_ms = 0
     next_user_msg: str | None = intent.text
 
     for turn in range(1, 5):
@@ -187,8 +187,10 @@ async def run_single_intent(
                     model_caller=model_caller,
                     max_steps=8,
                 )
+                turn_elapsed_ms = int((time.monotonic() - turn_start) * 1000)
+                active_ms += max(0, turn_elapsed_ms - turn_res.retry_sleep_ms)
                 steps_est = max(2, len(turn_res.tool_calls) + 1)
-                pace = max(0.0, steps_est * 4.2 - (time.monotonic() - turn_start))
+                pace = max(0.0, steps_est * 2.5 - (time.monotonic() - turn_start))
                 if pace > 0:
                     await asyncio.sleep(pace)
                 break
@@ -243,7 +245,7 @@ async def run_single_intent(
         ):
             next_user_msg = _choose_clarifying_answer(intent)
 
-    latency_ms = int((time.monotonic() - start_ms) * 1000)
+    latency_ms = active_ms
     async with runtime.session_factory() as db_sess:
         judged = await judge_intent_run(
             session=db_sess,

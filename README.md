@@ -6,7 +6,7 @@
 
 ## Key Safety Invariants (Enforced in Python Code)
 
-1. **Domain Layer Only (`src/twiggy/domain/`):** Dietary filtering (`jain`, `veg`, `eggetarian`, `nonveg`), allergen synonym expansion (`nuts` → `peanut` + `tree_nut`), ETA calculation, `Asia/Kolkata` open hours, single-restaurant cart mutex, budget caps, single-use confirmation consumption, and `> ₹2,000` checks live strictly in `src/twiggy/domain/`. API, MCP, and Agent never duplicate rules.
+1. **Domain Layer Only (`src/twiggy/domain/`):** Dietary filtering (`jain`, `veg`, `eggetarian`, `nonveg`), strict allergen synonym expansion (`nuts`, `kaju`, `dry fruits`, `peanut allergy`, `peanut butter`, `soy sauce`, `prawn curry` — unknown allergens return HTTP `400 VALIDATION_ERROR` everywhere including `/api/eval/token`), ETA calculation, `Asia/Kolkata` open hours, cross-city cart/order blocking, single-restaurant cart mutex, budget caps, single-use confirmation consumption, and `> ₹2,000` checks live strictly in `src/twiggy/domain/`. API, MCP, and Agent never duplicate rules.
 2. **Confirmation Before Ordering (`place_order`):** `place_order` atomically consumes an unexpired, unused `confirmation_id` scoped to `(user_id, cart_id, cart.version)` in Postgres. In Genie (`src/twiggy/agent/confirmation_gate.py`), `place_order` is withheld from LangGraph's tool declarations until explicit human `"yes"` (and a **second** explicit `"yes"` above `₹2,000`).
 3. **Untrusted Catalog Data:** Restaurant `description` fields (including 8 seeded prompt-injection payloads) are never returned by any SQL projection, API response, MCP tool, or LLM prompt; dish and restaurant names are sanitized.
 4. **Per-User Isolation:** Carts, confirmations, orders, chat threads, and tokens are scoped to `user_id` derived solely from authentication (`httpOnly` cookie session + CSRF, SHA-256 `api_tokens`, or short-lived HMAC-SHA256 internal MCP tokens).
@@ -20,7 +20,7 @@
 - Python `>= 3.12`
 - Node.js `>= 22.0.0` & `pnpm@11.1.0` (for the standalone `apps/web` Next.js UI)
 - Docker Desktop (local Postgres 16) or a managed Postgres / Supabase Session Pooler (`:5432`) URL
-- Google Gemini API key (`GOOGLE_GENERATIVE_AI_API_KEY`)
+- Google Gemini (`GOOGLE_GENERATIVE_AI_API_KEY`) and/or Groq API key (`GROQ_API_KEY`, `LLM_PROVIDER=auto|groq|gemini`, default `openai/gpt-oss-120b`)
 
 ### 1. Clone, Python Environment, and Configuration
 ```bash
@@ -66,21 +66,24 @@ mypy src tests evals
 pnpm --dir apps/web typecheck
 pnpm --dir apps/web build
 
-# Full Python unit + Postgres integration + /mcp E2E + LangGraph + adversarial security suite (19 tests)
+# Full Python unit + Postgres integration + /mcp E2E + LangGraph + adversarial security suite (33 tests)
 export TEST_DATABASE_URL="$DATABASE_URL"   # PowerShell: $env:TEST_DATABASE_URL = $env:DATABASE_URL
-pytest
+export REQUIRE_DB_TESTS=1                  # Fail CI/runs if any safety or DB test skips
+pytest -ra
 
-# End-to-end Genie eval suite (40 intents from data/intents.json + Mumbai >₹2,000 check)
+# End-to-end Genie eval suite (40 intents from data/intents.json + Mumbai >₹2,000 check; excludes pacing/retry sleeps)
 python -m evals.run
 ```
 
 ### Latest Eval Results (`evals/reports/latest.md`)
-- **Stack / Model:** `FastAPI + MCPServer + LangGraph + google-genai` (`gemini-3.5-flash-lite`)
+- **Stack / Model (Full Batch Baseline):** `FastAPI + MCPServer + LangGraph + google-genai` (`gemini-3.5-flash-lite`)
 - **Date:** `2026-12-23T09:13:00Z`
 - **Task Success:** `40/41` (`97.6%`) across full batch (`40/40` on `data/intents.json`) with **`0` constraint violations**
-- **Targeted Re-run (`mumbai-high-value` fix):** `[mumbai-high-value] PASS | tools=5 | 56678ms | order=True`
-- **Average Tool Calls / Latency:** `5.46` tools/intent · `p50: 41,290 ms` · `p95: 56,861 ms`
-- **Token Usage:** `1,028,425` input / `12,666` output (`~$0.08093 USD`)
+- **Targeted Re-run (`mumbai-high-value` fix on Gemini):** `[mumbai-high-value] PASS | tools=5 | 56678ms | order=True`
+- **Targeted Verification (`Groq openai/gpt-oss-120b`):** `[1] PASS | tools=4 | 37448ms | order=True` and `[mumbai-high-value] PASS | tools=4 | 40450ms | order=True`
+- **Note on Full Post-Hardening Batch Rerun:** After adding Item 5 (`has_explanation_or_alternative` + sleep-excluded latency), full 41-intent live batch execution was blocked by free-tier daily quota caps (`429` RPD exhausted on Gemini and `1` RPD remaining on Groq `openai/gpt-oss-120b`); Item 5 rules are verified deterministically in `tests/test_evals_judge.py`.
+- **Average Tool Calls / Latency (Baseline):** `5.46` tools/intent · `p50: 41,290 ms` · `p95: 56,861 ms`
+- **Token Usage (Baseline):** `1,028,425` input / `12,666` output (`~$0.08093 USD`)
 
 ---
 
@@ -98,7 +101,7 @@ Returns `{"token": "twg_live_..."}`. Registered users can also create/revoke per
 - **Endpoint:** `https://<your-render-host>/mcp` (or `http://localhost:10000/mcp` locally)
 - **Transport:** Stateless Streamable HTTP (`MCPServer` official Python `mcp` SDK)
 - **Header:** `Authorization: Bearer <token>`
-- **Exposed Tools (8):** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+- **Exposed Tools (8, all with typed Pydantic `outputSchema` in `tools/list`):** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
 
 ---
 

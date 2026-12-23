@@ -24,6 +24,7 @@ from twiggy.api.deps import AppRuntime, get_db_session, get_runtime, require_aut
 from twiggy.config import mint_internal_mcp_token
 from twiggy.contracts.commerce import AppendChatTurnRequest, ToolTraceEntryDto
 from twiggy.domain.auth import AuthContext
+from twiggy.domain.cart_service import view_cart
 from twiggy.domain.chat_service import append_chat_turn, create_chat_thread, get_chat_thread
 from twiggy.domain.errors import DomainError
 from twiggy.domain.order_service import get_recent_order_preferences
@@ -136,6 +137,7 @@ async def post_chat(
         history = []
 
     recent_orders = await get_recent_order_preferences(session, user_id=auth.user_id, limit=5)
+    current_cart = await view_cart(session, user_id=auth.user_id, config=runtime.domain_config)
 
     req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
     internal_token = mint_internal_mcp_token(
@@ -180,6 +182,7 @@ async def post_chat(
                     model_name=active_model,
                     model_caller=model_caller,
                     recent_orders=recent_orders,
+                    current_cart=current_cart,
                     on_event=_emit,
                 )
             finally:
@@ -208,7 +211,7 @@ async def post_chat(
                     toolName=tc.tool_name,
                     args=tc.args,
                     result=None if tc.is_error else tc.output,
-                    error=json.dumps(tc.output) if tc.is_error else None,
+                    error=json.dumps(tc.output, ensure_ascii=False) if tc.is_error else None,
                 )
                 for tc in turn_result.tool_calls
             ]

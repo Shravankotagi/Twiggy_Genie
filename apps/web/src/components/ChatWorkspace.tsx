@@ -393,7 +393,7 @@ export function ChatWorkspace() {
             </div>
           )}
 
-          <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+          <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-6 sm:p-5">
             {messages.length === 0 && (
               <div className="flex h-full min-h-[300px] items-center justify-center">
                 <div className="w-full max-w-xl rounded-2xl border border-orange-100 bg-gradient-to-b from-orange-50/60 to-white p-5 sm:p-6">
@@ -466,11 +466,12 @@ export function ChatWorkspace() {
                       <>
                         {textContent ? (
                           <MarkdownText content={textContent} />
-                        ) : (
-                          <p className="text-xs font-medium text-stone-500">
-                            {isBusy ? 'Checking safe menus near you…' : ''}
+                        ) : traceEntries.length === 0 && isBusy ? (
+                          <p className="flex items-center gap-2 text-xs font-medium text-stone-500">
+                            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#EA4C14]" />
+                            Checking safe menus near you…
                           </p>
-                        )}
+                        ) : null}
                         <ChatFoodCards
                           traces={traceEntries}
                           cart={cart}
@@ -481,6 +482,12 @@ export function ChatWorkspace() {
                           }}
                           onOpenOrderTracker={() => setMobileSheetOpen(true)}
                         />
+                        {!textContent && traceEntries.length > 0 && isBusy && (
+                          <p className="mt-2 flex items-center gap-2 text-[11px] font-medium text-stone-500">
+                            <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[#EA4C14]" />
+                            Updating your order…
+                          </p>
+                        )}
                         <ToolTrace entries={traceEntries} />
                       </>
                     )}

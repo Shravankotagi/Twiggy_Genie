@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from twiggy.contracts.auth_profile import ProfileResponse
+from twiggy.contracts.commerce import CartView
 from twiggy.domain.sanitize import sanitize_catalog_text
 
 
@@ -9,6 +10,7 @@ def build_genie_system_prompt(
     profile: ProfileResponse,
     gate_prompt_hint: str | None = None,
     recent_orders: list[str] | None = None,
+    current_cart: CartView | None = None,
 ) -> str:
     """Build the authoritative Genie agent system prompt (zero untrusted catalog descriptions)."""
     budget_text = (
@@ -39,12 +41,15 @@ def build_genie_system_prompt(
         'question (ending with "?", WITHOUT calling `add_to_cart` or `preview_order`) ONLY when '
         'the message gives zero food/constraint clue (e.g., "something nice") or modifies an '
         'empty cart (e.g., "make it two").',
-        '2. Multi-turn edits: support requests like "make it two" (update quantity with '
-        'add_to_cart) or "swap X for something less spicy" (check get_menu spiceLevel 0-5, '
-        "remove old dish with quantity=0, add milder safe dish).",
-        '3. Price caps (e.g., "under ₹300"): pass maxPriceRupees when searching and '
-        "maxTotalRupees in add_to_cart. Note that v1 has no tax or delivery fees; total equals "
-        "the sum of items.",
+        '2. Multi-turn edits: support requests like "make it two" (use exact dishId from '
+        "CURRENT BASKET or call `view_cart` first—NEVER invent placeholder dish IDs; update "
+        "quantity with `add_to_cart`; if increasing quantity exceeds an active budget cap, explain "
+        'the total vs. cap and offer a cheaper dish or alternative) or "swap X for something less '
+        'spicy" (check get_menu spiceLevel 0-5, remove old dish with quantity=0, add milder safe '
+        "dish).",
+        '3. Price caps (e.g., "under ₹300"): pass `maxPriceRupees` when searching and pass '
+        "`maxTotalRupees` in `add_to_cart` ONLY when the user states an explicit budget cap in "
+        "their message. Note that v1 has no tax or delivery fees; total equals the sum of items.",
         "4. Tool-search accuracy: `search_restaurants(query=...)` matches restaurant or dish "
         'NAMES only—never pass adjectives like "spicy", "light", "fast", or "good" in `query`; '
         "omit `query` (pass `limit=5`) and inspect `spiceLevel` (0-5) and prices in "
@@ -59,6 +64,28 @@ def build_genie_system_prompt(
         "8. If total exceeds ₹2,000, a SECOND explicit user confirmation is mandatory before "
         "placing the order.",
     ]
+
+    if current_cart is not None and current_cart.items:
+        item_lines = [
+            f"  - {i.quantity}x {sanitize_catalog_text(i.name, 80)} "
+            f"[dishId={i.dishId}, unitPrice=₹{i.unitPricePaise // 100}, "
+            f"lineTotal=₹{i.lineTotalPaise // 100}]"
+            for i in current_cart.items
+        ]
+        cap_text = (
+            f"₹{current_cart.maxTotalPaise // 100}"
+            if current_cart.maxTotalPaise is not None
+            else "none"
+        )
+        lines.extend(
+            [
+                "",
+                f"CURRENT BASKET ({sanitize_catalog_text(current_cart.restaurantName or '', 80)} "
+                f"[{current_cart.restaurantId}], total=₹{current_cart.totalPaise // 100}, "
+                f"active_cap={cap_text}):",
+                *item_lines,
+            ]
+        )
 
     if recent_orders:
         lines.extend(

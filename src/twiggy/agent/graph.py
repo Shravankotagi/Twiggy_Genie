@@ -25,6 +25,7 @@ from twiggy.agent.confirmation_gate import (
 )
 from twiggy.agent.prompt import build_genie_system_prompt
 from twiggy.contracts.auth_profile import ProfileResponse
+from twiggy.contracts.commerce import CartView
 from twiggy.domain.errors import DomainError
 
 
@@ -42,6 +43,7 @@ class ModelStepResponse:
     input_tokens: int
     output_tokens: int
     raw_content: types.Content | None = None
+    retry_sleep_seconds: float = 0.0
 
 
 class ModelCaller(Protocol):
@@ -78,6 +80,7 @@ class GoogleGenaiCaller:
             temperature=0.1,
         )
         response = None
+        slept_s = 0.0
         for attempt in range(2):
             try:
                 response = await self._client.aio.models.generate_content(
@@ -92,6 +95,7 @@ class GoogleGenaiCaller:
                     tok in msg for tok in ("503", "unavailable", "high demand")
                 ):
                     await asyncio.sleep(2.0)
+                    slept_s += 2.0
                     continue
                 raise
         assert response is not None
@@ -115,6 +119,7 @@ class GoogleGenaiCaller:
             input_tokens=in_tok,
             output_tokens=out_tok,
             raw_content=raw_content,
+            retry_sleep_seconds=slept_s,
         )
 
 
@@ -195,6 +200,9 @@ def _declarations_to_openai_tools(
     ]
 
 
+_GROQ_FALLBACK_MODELS: tuple[str, ...] = ("qwen/qwen3.8-27b", "openai/gpt-oss-20b")
+
+
 class GroqCaller:
     """Async Groq OpenAI-compatible Chat Completions caller supporting native tool calling."""
 
@@ -240,12 +248,15 @@ class GroqCaller:
 
         resp: httpx.Response | None = None
         retried_tool_validation = False
+        slept_s = 0.0
         for attempt in range(4):
             try:
                 resp = await self._post_completion(payload)
             except (httpx.TimeoutException, httpx.ConnectError) as err:
                 if attempt < 2:
-                    await asyncio.sleep(1.5 * (attempt + 1))
+                    delay = 1.5 * (attempt + 1)
+                    await asyncio.sleep(delay)
+                    slept_s += delay
                     continue
                 raise DomainError("CONFLICT", f"Groq connection failed: {err}", 503) from err
 
@@ -270,16 +281,27 @@ class GroqCaller:
                     continue
 
             if resp.status_code == 429 and attempt < 3:
+                rem_req = resp.headers.get("x-ratelimit-remaining-requests")
                 wait_s = (
                     _parse_reset_seconds(resp.headers.get("retry-after"))
                     or _parse_reset_seconds(resp.headers.get("x-ratelimit-reset-tokens"))
                     or (3.0 * (attempt + 1))
                 )
+                if rem_req == "0" or wait_s > 35.0:
+                    cur_model = str(payload.get("model", ""))
+                    next_model = next((m for m in _GROQ_FALLBACK_MODELS if m != cur_model), None)
+                    if next_model is not None:
+                        payload = {**payload, "model": next_model}
+                        continue
                 if wait_s <= 35.0:
-                    await asyncio.sleep(wait_s + 0.5)
+                    delay = wait_s + 0.5
+                    await asyncio.sleep(delay)
+                    slept_s += delay
                     continue
             if resp.status_code in {502, 503, 504} and attempt < 2:
-                await asyncio.sleep(2.0 * (attempt + 1))
+                delay = 2.0 * (attempt + 1)
+                await asyncio.sleep(delay)
+                slept_s += delay
                 continue
             break
 
@@ -338,6 +360,7 @@ class GroqCaller:
             input_tokens=in_tok,
             output_tokens=out_tok,
             raw_content=None,
+            retry_sleep_seconds=slept_s,
         )
 
 
@@ -360,6 +383,7 @@ class GenieTurnResult:
     input_tokens: int = 0
     output_tokens: int = 0
     placed_order: bool = False
+    retry_sleep_ms: int = 0
 
 
 class _GenieGraphState(TypedDict):
@@ -374,6 +398,7 @@ class _GenieGraphState(TypedDict):
     pending_high_value: bool
     high_value_confirmed: bool
     placed_order: bool
+    retry_sleep_ms: int
 
 
 def _compact_tool_response_for_llm(
@@ -447,6 +472,7 @@ async def run_genie_turn(
     model_caller: ModelCaller,
     max_steps: int = 8,
     recent_orders: list[str] | None = None,
+    current_cart: CartView | None = None,
     on_event: Callable[[dict[str, object]], Awaitable[None]] | None = None,
     tool_override_hook: Callable[[str, dict[str, object]], Awaitable[None]] | None = None,
 ) -> GenieTurnResult:
@@ -460,6 +486,7 @@ async def run_genie_turn(
         profile=profile,
         gate_prompt_hint=gate.gate_prompt_hint,
         recent_orders=recent_orders,
+        current_cart=current_cart,
     )
 
     initial_contents: list[types.Content] = [
@@ -523,6 +550,8 @@ async def run_genie_turn(
                 "input_tokens": state["input_tokens"] + step_res.input_tokens,
                 "output_tokens": state["output_tokens"] + step_res.output_tokens,
                 "assistant_text": step_res.text or state["assistant_text"],
+                "retry_sleep_ms": state["retry_sleep_ms"]
+                + int(round(step_res.retry_sleep_seconds * 1000)),
             }
 
         async def tools_node(state: _GenieGraphState) -> dict[str, object]:
@@ -560,7 +589,7 @@ async def run_genie_turn(
                             {
                                 "type": "tool-output-error",
                                 "toolCallId": fc.call_id,
-                                "errorText": json.dumps(parsed_output),
+                                "errorText": json.dumps(parsed_output, ensure_ascii=False),
                             }
                         )
                     else:
@@ -643,6 +672,7 @@ async def run_genie_turn(
                 "pending_high_value": gate_state.pending_high_value,
                 "high_value_confirmed": gate.next_high_value_confirmed,
                 "placed_order": False,
+                "retry_sleep_ms": 0,
             }
         )
 
@@ -655,4 +685,5 @@ async def run_genie_turn(
         input_tokens=final_state["input_tokens"],
         output_tokens=final_state["output_tokens"],
         placed_order=final_state["placed_order"],
+        retry_sleep_ms=final_state["retry_sleep_ms"],
     )

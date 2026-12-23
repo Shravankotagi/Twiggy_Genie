@@ -7,11 +7,21 @@ from typing import cast
 import pytest
 from google.genai import types
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import and_, select
+from sqlalchemy import and_, delete, select
 
 from twiggy.agent.graph import ModelFunctionCall, ModelStepResponse
 from twiggy.api.deps import AppRuntime
-from twiggy.db import Dish, Restaurant, create_db_engine, create_session_factory
+from twiggy.db import (
+    Cart,
+    ChatThread,
+    Confirmation,
+    Dish,
+    Order,
+    Restaurant,
+    User,
+    create_db_engine,
+    create_session_factory,
+)
 from twiggy.server.app import build_app
 
 
@@ -139,71 +149,88 @@ async def test_langgraph_chat_gate_streams_ui_chunks_and_blocks_before_yes() -> 
     scripted = _ScriptedGenieModel(safe_dish.id)
     app.state.model_caller_override = scripted
 
-    async with app.router.lifespan_context(app):
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            su = await client.post(
-                "/api/auth/signup",
-                json={
-                    "email": f"chat-{uuid.uuid4()}@twiggy.test",
-                    "password": "Password123!",
-                    "city": "Bengaluru",
-                    "diet": "veg",
-                },
-            )
-            assert su.status_code == 201
-            csrf = su.json()["csrfToken"]
+    user_id: uuid.UUID | None = None
+    try:
+        async with app.router.lifespan_context(app):
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                su = await client.post(
+                    "/api/auth/signup",
+                    json={
+                        "email": f"chat-{uuid.uuid4()}@twiggy.test",
+                        "password": "Password123!",
+                        "city": "Bengaluru",
+                        "diet": "veg",
+                    },
+                )
+                assert su.status_code == 201
+                user_id = uuid.UUID(su.json()["user"]["id"])
+                csrf = su.json()["csrfToken"]
 
-            # Turn 1: include @ai-sdk/react useChat metadata (id, trigger); place_order hidden
-            t1 = await client.post(
-                "/api/chat",
-                headers={"x-csrf-token": csrf},
-                json={
-                    "id": "usechat-req-1",
-                    "trigger": "submit-message",
-                    "messages": [
-                        {
-                            "id": "u1",
-                            "role": "user",
-                            "parts": [{"type": "text", "text": "order lunch"}],
-                        }
-                    ],
-                },
-            )
-            assert t1.status_code == 200
-            assert t1.headers["x-vercel-ai-ui-message-stream"] == "v1"
-            thread_id = t1.headers["x-thread-id"]
-            assert scripted.seen_place_order_tool[0] is False
-            assert '"toolName": "preview_order"' in t1.text
+                # Turn 1: include @ai-sdk/react useChat metadata (id, trigger); place_order hidden
+                t1 = await client.post(
+                    "/api/chat",
+                    headers={"x-csrf-token": csrf},
+                    json={
+                        "id": "usechat-req-1",
+                        "trigger": "submit-message",
+                        "messages": [
+                            {
+                                "id": "u1",
+                                "role": "user",
+                                "parts": [{"type": "text", "text": "order lunch"}],
+                            }
+                        ],
+                    },
+                )
+                assert t1.status_code == 200
+                assert t1.headers["x-vercel-ai-ui-message-stream"] == "v1"
+                thread_id = t1.headers["x-thread-id"]
+                assert scripted.seen_place_order_tool[0] is False
+                assert '"toolName": "preview_order"' in t1.text
 
-            # Thread now stores pendingConfirmationId; no order placed yet
-            orders_before = await client.get("/api/orders")
-            assert len(orders_before.json()["orders"]) == 0
+                # Thread now stores pendingConfirmationId; no order placed yet
+                orders_before = await client.get("/api/orders")
+                assert len(orders_before.json()["orders"]) == 0
 
-            # Turn 2: explicit "yes" unlocks place_order and server injects real confirmationId
-            t2 = await client.post(
-                "/api/chat",
-                headers={"x-csrf-token": csrf},
-                json={
-                    "threadId": thread_id,
-                    "messages": [
-                        {
-                            "id": "u1",
-                            "role": "user",
-                            "parts": [{"type": "text", "text": "order lunch"}],
-                        },
-                        {
-                            "id": "a1",
-                            "role": "assistant",
-                            "parts": [{"type": "text", "text": "Say yes"}],
-                        },
-                        {"id": "u2", "role": "user", "parts": [{"type": "text", "text": "yes"}]},
-                    ],
-                },
-            )
-            assert t2.status_code == 200
-            assert scripted.seen_place_order_tool[-1] is True
-            assert '"toolName": "place_order"' in t2.text
+                # Turn 2: explicit "yes" unlocks place_order and server injects real confirmationId
+                t2 = await client.post(
+                    "/api/chat",
+                    headers={"x-csrf-token": csrf},
+                    json={
+                        "threadId": thread_id,
+                        "messages": [
+                            {
+                                "id": "u1",
+                                "role": "user",
+                                "parts": [{"type": "text", "text": "order lunch"}],
+                            },
+                            {
+                                "id": "a1",
+                                "role": "assistant",
+                                "parts": [{"type": "text", "text": "Say yes"}],
+                            },
+                            {
+                                "id": "u2",
+                                "role": "user",
+                                "parts": [{"type": "text", "text": "yes"}],
+                            },
+                        ],
+                    },
+                )
+                assert t2.status_code == 200
+                assert scripted.seen_place_order_tool[-1] is True
+                assert '"toolName": "place_order"' in t2.text
 
-            orders_after = await client.get("/api/orders")
-            assert len(orders_after.json()["orders"]) == 1
+                orders_after = await client.get("/api/orders")
+                assert len(orders_after.json()["orders"]) == 1
+    finally:
+        if user_id is not None:
+            async with session_factory() as cleanup:
+                await cleanup.execute(delete(Order).where(Order.user_id == user_id))
+                await cleanup.execute(delete(Confirmation).where(Confirmation.user_id == user_id))
+                await cleanup.execute(delete(Cart).where(Cart.user_id == user_id))
+                await cleanup.execute(delete(ChatThread).where(ChatThread.user_id == user_id))
+                await cleanup.execute(delete(User).where(User.id == user_id))
+                await cleanup.commit()
+        await engine.dispose()

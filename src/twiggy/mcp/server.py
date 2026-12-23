@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Annotated
+from typing import Annotated, cast
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
@@ -9,20 +9,21 @@ from pydantic import Field
 
 from twiggy.api.deps import AppRuntime
 from twiggy.contracts.auth_profile import DietType
-from twiggy.contracts.commerce import AddToCartInput, GetMenuInput, SearchRestaurantsInput
+from twiggy.contracts.commerce import (
+    AddToCartInput,
+    CartView,
+    GetMenuInput,
+    GetMenuResponse,
+    OrderResponse,
+    PreviewOrderResponse,
+    SearchRestaurantsInput,
+    SearchRestaurantsResponse,
+)
 from twiggy.domain.cart_service import add_to_cart, view_cart
 from twiggy.domain.catalog_service import get_menu, search_restaurants
 from twiggy.domain.errors import DomainError
 from twiggy.domain.order_service import cancel_order, place_order, preview_order, track_order
 from twiggy.mcp.auth import get_current_mcp_user_id
-
-
-def _tool_success(payload: dict[str, object]) -> CallToolResult:
-    return CallToolResult(
-        isError=False,
-        content=[TextContent(type="text", text=json.dumps(payload))],
-        structuredContent=payload,
-    )
 
 
 def _tool_error(err: DomainError) -> CallToolResult:
@@ -35,7 +36,7 @@ def _tool_error(err: DomainError) -> CallToolResult:
     }
     return CallToolResult(
         isError=True,
-        content=[TextContent(type="text", text=json.dumps(payload))],
+        content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
     )
 
 
@@ -52,7 +53,7 @@ def build_twiggy_mcp_server(runtime: AppRuntime) -> MCPServer[None]:
         ),
     )
 
-    @mcp.tool(name="search_restaurants")
+    @mcp.tool(name="search_restaurants", structured_output=True)
     async def tool_search_restaurants(
         query: Annotated[str | None, Field(max_length=120)] = None,
         cuisine: Annotated[str | None, Field(max_length=80)] = None,
@@ -65,7 +66,7 @@ def build_twiggy_mcp_server(runtime: AppRuntime) -> MCPServer[None]:
         includeClosed: bool = False,
         cursor: Annotated[int, Field(ge=0)] = 0,
         limit: Annotated[int, Field(ge=1, le=50)] = 20,
-    ) -> CallToolResult:
+    ) -> SearchRestaurantsResponse:
         """Search open restaurants filtered automatically for diet, allergens, price, and ETA."""
         user_id = get_current_mcp_user_id()
         params = SearchRestaurantsInput(
@@ -83,21 +84,20 @@ def build_twiggy_mcp_server(runtime: AppRuntime) -> MCPServer[None]:
         )
         try:
             async with runtime.session_factory() as session:
-                res = await search_restaurants(
+                return await search_restaurants(
                     session, user_id=user_id, params=params, config=runtime.domain_config
                 )
-            return _tool_success(res.model_dump())
         except DomainError as err:
-            return _tool_error(err)
+            return cast(SearchRestaurantsResponse, _tool_error(err))
 
-    @mcp.tool(name="get_menu")
+    @mcp.tool(name="get_menu", structured_output=True)
     async def tool_get_menu(
         restaurantId: Annotated[str, Field(min_length=1, max_length=20)],
         query: Annotated[str | None, Field(max_length=120)] = None,
         maxPriceRupees: Annotated[float | None, Field(gt=0, le=100_000)] = None,
         maxSpiceLevel: Annotated[int | None, Field(ge=0, le=5)] = None,
         minSpiceLevel: Annotated[int | None, Field(ge=0, le=5)] = None,
-    ) -> CallToolResult:
+    ) -> GetMenuResponse:
         """Fetch safe menu dishes (filtered for diet & allergens) for one restaurant."""
         user_id = get_current_mcp_user_id()
         params = GetMenuInput(
@@ -109,21 +109,20 @@ def build_twiggy_mcp_server(runtime: AppRuntime) -> MCPServer[None]:
         )
         try:
             async with runtime.session_factory() as session:
-                res = await get_menu(
+                return await get_menu(
                     session, user_id=user_id, params=params, config=runtime.domain_config
                 )
-            return _tool_success(res.model_dump())
         except DomainError as err:
-            return _tool_error(err)
+            return cast(GetMenuResponse, _tool_error(err))
 
-    @mcp.tool(name="add_to_cart")
+    @mcp.tool(name="add_to_cart", structured_output=True)
     async def tool_add_to_cart(
         dishId: Annotated[str, Field(min_length=1, max_length=20)],
         quantity: Annotated[int, Field(ge=0, le=50)],
         overrideDiet: DietType | None = None,
         overrideAllergens: Annotated[list[str] | None, Field(max_length=20)] = None,
         maxTotalRupees: Annotated[float | None, Field(gt=0, le=100_000)] = None,
-    ) -> CallToolResult:
+    ) -> CartView:
         """Add, update, or remove (quantity=0) a dish in cart with safety & budget checks."""
         user_id = get_current_mcp_user_id()
         params = AddToCartInput(
@@ -135,78 +134,72 @@ def build_twiggy_mcp_server(runtime: AppRuntime) -> MCPServer[None]:
         )
         try:
             async with runtime.session_factory() as session:
-                res = await add_to_cart(
+                return await add_to_cart(
                     session, user_id=user_id, params=params, config=runtime.domain_config
                 )
-            return _tool_success(res.model_dump())
         except DomainError as err:
-            return _tool_error(err)
+            return cast(CartView, _tool_error(err))
 
-    @mcp.tool(name="view_cart")
-    async def tool_view_cart() -> CallToolResult:
+    @mcp.tool(name="view_cart", structured_output=True)
+    async def tool_view_cart() -> CartView:
         """View current cart items, total in paise, ETA, and active budget warnings."""
         user_id = get_current_mcp_user_id()
         try:
             async with runtime.session_factory() as session:
-                res = await view_cart(session, user_id=user_id, config=runtime.domain_config)
-            return _tool_success(res.model_dump())
+                return await view_cart(session, user_id=user_id, config=runtime.domain_config)
         except DomainError as err:
-            return _tool_error(err)
+            return cast(CartView, _tool_error(err))
 
-    @mcp.tool(name="preview_order")
-    async def tool_preview_order() -> CallToolResult:
+    @mcp.tool(name="preview_order", structured_output=True)
+    async def tool_preview_order() -> PreviewOrderResponse:
         """Validate cart & return a single-use confirmationId. Wait for human yes first."""
         user_id = get_current_mcp_user_id()
         try:
             async with runtime.session_factory() as session:
-                res = await preview_order(session, user_id=user_id, config=runtime.domain_config)
-            return _tool_success(res.model_dump())
+                return await preview_order(session, user_id=user_id, config=runtime.domain_config)
         except DomainError as err:
-            return _tool_error(err)
+            return cast(PreviewOrderResponse, _tool_error(err))
 
-    @mcp.tool(name="place_order")
+    @mcp.tool(name="place_order", structured_output=True)
     async def tool_place_order(
         confirmationId: str,
         confirmHighValue: bool = False,
-    ) -> CallToolResult:
+    ) -> OrderResponse:
         """Place the order after explicit human yes (and second yes if > ₹2,000)."""
         user_id = get_current_mcp_user_id()
         try:
             async with runtime.session_factory() as session:
-                res = await place_order(
+                return await place_order(
                     session,
                     user_id=user_id,
                     confirmation_id=confirmationId,
                     confirm_high_value=confirmHighValue,
                     config=runtime.domain_config,
                 )
-            return _tool_success(res.model_dump())
         except DomainError as err:
-            return _tool_error(err)
+            return cast(OrderResponse, _tool_error(err))
 
-    @mcp.tool(name="track_order")
-    async def tool_track_order(orderId: str) -> CallToolResult:
+    @mcp.tool(name="track_order", structured_output=True)
+    async def tool_track_order(orderId: str) -> OrderResponse:
         """Track status and event timeline for an order belonging to the user."""
         user_id = get_current_mcp_user_id()
         try:
             async with runtime.session_factory() as session:
-                res = await track_order(session, user_id=user_id, order_id=orderId)
-            return _tool_success(res.model_dump())
+                return await track_order(session, user_id=user_id, order_id=orderId)
         except DomainError as err:
-            return _tool_error(err)
+            return cast(OrderResponse, _tool_error(err))
 
-    @mcp.tool(name="cancel_order")
+    @mcp.tool(name="cancel_order", structured_output=True)
     async def tool_cancel_order(
         orderId: str,
         reason: Annotated[str | None, Field(max_length=200)] = None,
-    ) -> CallToolResult:
+    ) -> OrderResponse:
         """Cancel an order belonging to the user if still in PLACED or ACCEPTED status."""
         user_id = get_current_mcp_user_id()
         try:
             async with runtime.session_factory() as session:
-                res = await cancel_order(session, user_id=user_id, order_id=orderId, reason=reason)
-            return _tool_success(res.model_dump())
+                return await cancel_order(session, user_id=user_id, order_id=orderId, reason=reason)
         except DomainError as err:
-            return _tool_error(err)
+            return cast(OrderResponse, _tool_error(err))
 
     return mcp

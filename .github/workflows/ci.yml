@@ -8,6 +8,28 @@ on:
 jobs:
   python-backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: twiggy_genie
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d twiggy_genie"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/twiggy_genie
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/twiggy_genie
+      SESSION_SECRET: ci-session-secret-0123456789abcdef0123456789
+      MCP_INTERNAL_TOKEN_SECRET: ci-mcp-internal-secret-0123456789abcdef
+      CSRF_SECRET: ci-csrf-secret-0123456789abcdef0123456789
+      WEB_ORIGIN: http://localhost:3000
+      REQUIRE_DB_TESTS: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,14 +40,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
+      - name: Migrate and seed Postgres
+        run: |
+          alembic upgrade head
+          python -m twiggy.db.seed
       - name: Ruff lint and format check
         run: |
-          ruff check src tests evals
-          ruff format --check src tests evals
+          ruff check src tests evals alembic
+          ruff format --check src tests evals alembic
       - name: Strict mypy check
-        run: mypy src tests
-      - name: Pytest suite
-        run: pytest
+        run: mypy src tests evals
+      - name: Pytest suite (fail if any safety/DB test skips)
+        run: pytest -ra
 
   nextjs-web:
     runs-on: ubuntu-latest
@@ -43,7 +69,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/web/pnpm-lock.yaml
       - name: Install web dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
       - name: Typecheck & build web UI
         run: |
           pnpm typecheck

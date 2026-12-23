@@ -99,6 +99,7 @@ async def signup_user(
         raise DomainError("CONFLICT", "An account with this email already exists", 409)
 
     city_defaults = CITY_DEFAULTS[payload.city]
+    normalized_allergens = list(normalize_allergens(payload.allergens))
     user = User(
         email=normalized_email,
         password_hash=hash_password(payload.password),
@@ -114,7 +115,7 @@ async def signup_user(
         lat=payload.lat if payload.lat is not None else city_defaults.lat,
         lng=payload.lng if payload.lng is not None else city_defaults.lng,
         diet=payload.diet,
-        allergens=list(normalize_allergens(payload.allergens)),
+        allergens=normalized_allergens,
         default_budget_paise=(
             payload.defaultBudgetRupees * 100 if payload.defaultBudgetRupees is not None else None
         ),
@@ -244,6 +245,7 @@ async def create_eval_token(session: AsyncSession, payload: EvalTokenRequest) ->
     resolved = resolve_city_defaults(payload.city)
     if resolved is None:
         raise DomainError("VALIDATION_ERROR", f"Unsupported city: {payload.city}", 400)
+    normalized_allergens = list(normalize_allergens(payload.allergens))
 
     email = f"eval-{uuid.uuid4()}@twiggy.test"
     user = User(
@@ -261,7 +263,7 @@ async def create_eval_token(session: AsyncSession, payload: EvalTokenRequest) ->
         lat=resolved.lat,
         lng=resolved.lng,
         diet=payload.diet,
-        allergens=list(normalize_allergens(payload.allergens)),
+        allergens=normalized_allergens,
         default_budget_paise=(
             int(round(payload.budget * 100)) if payload.budget is not None else None
         ),

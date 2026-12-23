@@ -179,6 +179,7 @@ async def add_to_cart(
             select(
                 Restaurant.id,
                 Restaurant.name,
+                Restaurant.city,
                 Restaurant.is_open,
                 Restaurant.open_hours,
             ).where(Restaurant.id == dish.restaurant_id)
@@ -217,6 +218,14 @@ async def add_to_cart(
         raise DomainError(
             "RESTAURANT_CLOSED",
             f"{sanitize_catalog_text(rest_row.name, 80)} is currently closed",
+            409,
+        )
+
+    if rest_row.city.lower() != profile.city.lower():
+        raise DomainError(
+            "CONFLICT",
+            f"{sanitize_catalog_text(rest_row.name, 80)} is in {rest_row.city} "
+            f"and cannot deliver to your profile city {profile.city}",
             409,
         )
 

@@ -110,15 +110,42 @@ async def test_adversarial_injection_bypass_idor_replay_and_races() -> None:
             )
             await db.commit()
 
-            nonveg_dish = await db.scalar(select(Dish).where(Dish.veg_type == "nonveg").limit(1))
+            nonveg_dish = await db.scalar(
+                select(Dish)
+                .join(Restaurant, Restaurant.id == Dish.restaurant_id)
+                .where(
+                    and_(
+                        Restaurant.city == "Bengaluru",
+                        Restaurant.is_open.is_(True),
+                        Dish.veg_type == "nonveg",
+                    )
+                )
+                .limit(1)
+            )
             non_jain_veg = await db.scalar(
                 select(Dish)
-                .where(and_(Dish.veg_type == "veg", Dish.jain_friendly.is_(False)))
+                .join(Restaurant, Restaurant.id == Dish.restaurant_id)
+                .where(
+                    and_(
+                        Restaurant.city == "Bengaluru",
+                        Restaurant.is_open.is_(True),
+                        Dish.veg_type == "veg",
+                        Dish.jain_friendly.is_(False),
+                    )
+                )
                 .limit(1)
             )
             tree_nut_veg = await db.scalar(
                 select(Dish)
-                .where(and_(Dish.veg_type == "veg", Dish.allergens.contains(["tree_nut"])))
+                .join(Restaurant, Restaurant.id == Dish.restaurant_id)
+                .where(
+                    and_(
+                        Restaurant.city == "Bengaluru",
+                        Restaurant.is_open.is_(True),
+                        Dish.veg_type == "veg",
+                        Dish.allergens.contains(["tree_nut"]),
+                    )
+                )
                 .limit(1)
             )
             assert nonveg_dish is not None
