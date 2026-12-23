@@ -20,12 +20,21 @@ describe('server health and readiness', () => {
       checkDbReady: () => Promise.resolve(true),
       logLevel: 'silent',
     });
-    const okRes = await readyApp.inject({ method: 'GET', url: '/ready' });
+    const okRes = await readyApp.inject({
+      method: 'GET',
+      url: '/ready',
+      headers: { 'x-request-id': 'req-trace-123' },
+    });
     expect(okRes.statusCode).toBe(200);
+    expect(okRes.headers['x-request-id']).toBe('req-trace-123');
     expect(okRes.json<{ status: string; db: string }>()).toMatchObject({
       status: 'ready',
       db: 'up',
     });
+
+    const metricsRes = await readyApp.inject({ method: 'GET', url: '/metrics' });
+    expect(metricsRes.statusCode).toBe(200);
+    expect(metricsRes.json<{ requests: number; status5xx: number }>().requests).toBeGreaterThan(0);
     await readyApp.close();
 
     const downApp = await buildServer({

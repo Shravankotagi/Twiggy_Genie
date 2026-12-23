@@ -14,10 +14,14 @@ export async function getSessionCookie(): Promise<string | null> {
   return store.get(SESSION_COOKIE_NAME)?.value ?? null;
 }
 
-/** Forward a server-side request to the Commerce backend carrying the user's session cookie. */
+/** Forward a server-side request to the Commerce backend carrying session, CSRF, and requestId. */
 export async function fetchBackend(
   path: string,
-  options: RequestInit & { sessionToken?: string | null; csrfToken?: string | null } = {},
+  options: RequestInit & {
+    sessionToken?: string | null;
+    csrfToken?: string | null;
+    requestId?: string;
+  } = {},
 ): Promise<Response> {
   const env = getWebConfig();
   const headers = new Headers(options.headers);
@@ -26,6 +30,9 @@ export async function fetchBackend(
   }
   if (options.csrfToken) {
     headers.set('x-csrf-token', options.csrfToken);
+  }
+  if (options.requestId) {
+    headers.set('x-request-id', options.requestId);
   }
   return fetch(`${env.BACKEND_ORIGIN}${path}`, {
     ...options,

@@ -1,6 +1,6 @@
 # Twiggy Genie Progress
 
-**Current Phase:** Phase 6 Complete (Live Cloud Deploy & Phase 7 Docs/Audit Next)
+**Current Phase:** Phase 7 Code & Docs Complete (Live Render/Vercel Deploy & Prompt 5 Audit Ready)
 **Deadline:** 3 days (solo)
 **Target Stack:** Unified Fastify backend on Render + Supabase Postgres (`:5432`) + Next.js on Vercel + Gemini `gemini-3.5-flash-lite`
 **Last Updated:** 2026-12-23
@@ -16,7 +16,8 @@
 - [x] Phase 5 (Code + Unit Tests + Live Gemini Ping): Chat thread persistence API (`/api/chat/threads`), Next.js BFF proxy (`/api/bff/[...path]`), login/signup/settings pages, streaming `/api/chat` (`gemini-3.5-flash-lite` + `@ai-sdk/mcp`), server-enforced `"yes"` & `>₹2,000` double-confirmation gate, `ToolTrace` (G1), `CartPanel`, live SSE `OrderTracker` (G3)
 - [ ] Phase 5 Deploy Gate: Connect Render (`apps/server`) + Vercel (`apps/web`) and verify live end-to-end
 - [x] Phase 6: Evals (41 intents saved in `evals/reports/latest.{json,md}`) & adversarial security tests (`evals/adversarial.test.ts` passing against Supabase)
-- [ ] Phase 7: Deploy to Render + Vercel, observability polish, `README.md`, `ARCHITECTURE.md` & clean-clone/live audit
+- [x] Phase 7 Code & Docs (`P7.1`–`P7.2`): End-to-end `x-request-id` correlation (`web` -> `mcp`/`api`), `/metrics` endpoint, secret redaction, idempotent `SIGTERM`/`SIGINT` shutdown, [`README.md`](../README.md), [`ARCHITECTURE.md`](../ARCHITECTURE.md)
+- [ ] Phase 7 Deploy & Audit (`P7.3` / Prompt 5): Live Render (`apps/server`) + Vercel (`apps/web`) deployment, MCP Inspector check, and clean-clone/live URL audit
 - [ ] Phase 8: Good-to-have / bonus (only if 0–7 pass)
 
 ## Phase 6 Eval & Adversarial Security Summary

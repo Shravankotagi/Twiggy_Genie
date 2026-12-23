@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { experimental_createMCPClient as createMCPClient } from '@ai-sdk/mcp';
 import {
@@ -90,15 +91,16 @@ function extractToolTrace(msg: UIMessage): ToolTraceEntryDto[] {
 }
 
 export async function POST(req: NextRequest): Promise<Response> {
+  const requestId = req.headers.get('x-request-id') ?? randomUUID();
   const sessionToken = await getSessionCookie();
   if (!sessionToken) {
     return NextResponse.json(
       { error: { code: 'UNAUTHORIZED', message: 'Please log in to chat with Genie.' } },
-      { status: 401 },
+      { status: 401, headers: { 'x-request-id': requestId } },
     );
   }
 
-  const meRes = await fetchBackend('/api/auth/me', { method: 'GET', sessionToken });
+  const meRes = await fetchBackend('/api/auth/me', { method: 'GET', sessionToken, requestId });
   if (!meRes.ok) {
     return NextResponse.json(
       { error: { code: 'UNAUTHORIZED', message: 'Session expired. Please log in again.' } },
@@ -118,11 +120,15 @@ export async function POST(req: NextRequest): Promise<Response> {
   const uiMessages = parsedBody.data.messages as UIMessage[];
   const userText = extractUserText(uiMessages);
 
-  const profileRes = await fetchBackend('/api/profile', { method: 'GET', sessionToken });
+  const profileRes = await fetchBackend('/api/profile', {
+    method: 'GET',
+    sessionToken,
+    requestId,
+  });
   if (!profileRes.ok) {
     return NextResponse.json(
       { error: { code: 'NOT_FOUND', message: 'User profile not found.' } },
-      { status: 404 },
+      { status: 404, headers: { 'x-request-id': requestId } },
     );
   }
   const profile = (await profileRes.json()) as ProfileResponse;
@@ -133,11 +139,12 @@ export async function POST(req: NextRequest): Promise<Response> {
     const threadRes = await fetchBackend(`/api/chat/threads/${parsedBody.data.threadId}`, {
       method: 'GET',
       sessionToken,
+      requestId,
     });
     if (!threadRes.ok) {
       return NextResponse.json(
         { error: { code: 'NOT_FOUND', message: 'Chat thread not found.' } },
-        { status: 404 },
+        { status: 404, headers: { 'x-request-id': requestId } },
       );
     }
     const threadData = (await threadRes.json()) as { thread: ChatThreadDto };
@@ -151,11 +158,12 @@ export async function POST(req: NextRequest): Promise<Response> {
       }),
       sessionToken,
       csrfToken: me.csrfToken,
+      requestId,
     });
     if (!createRes.ok) {
       return NextResponse.json(
         { error: { code: 'INTERNAL_ERROR', message: 'Could not initialize chat thread.' } },
-        { status: 500 },
+        { status: 500, headers: { 'x-request-id': requestId } },
       );
     }
     const createdData = (await createRes.json()) as { thread: ChatThreadDto };
@@ -181,7 +189,10 @@ export async function POST(req: NextRequest): Promise<Response> {
     transport: {
       type: 'http',
       url: `${env.BACKEND_ORIGIN}/mcp`,
-      headers: { Authorization: `Bearer ${internalMcpToken}` },
+      headers: {
+        Authorization: `Bearer ${internalMcpToken}`,
+        'x-request-id': requestId,
+      },
     },
   });
 
@@ -282,6 +293,7 @@ export async function POST(req: NextRequest): Promise<Response> {
             }),
             sessionToken,
             csrfToken: me.csrfToken,
+            requestId,
           });
         } finally {
           await mcpClient.close();
@@ -293,11 +305,15 @@ export async function POST(req: NextRequest): Promise<Response> {
       stream: uiStream,
       headers: {
         'x-thread-id': thread.id,
+        'x-request-id': requestId,
       },
     });
   } catch (err) {
     await mcpClient.close();
     const message = err instanceof Error ? err.message : 'Genie chat failed';
-    return NextResponse.json({ error: { code: 'INTERNAL_ERROR', message } }, { status: 500 });
+    return NextResponse.json(
+      { error: { code: 'INTERNAL_ERROR', message } },
+      { status: 500, headers: { 'x-request-id': requestId } },
+    );
   }
 }
