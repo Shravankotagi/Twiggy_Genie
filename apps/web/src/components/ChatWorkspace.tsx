@@ -12,11 +12,11 @@ import type {
   OrderResponse,
   ProfileResponse,
   ToolTraceEntryDto,
-} from '@twiggy/contracts';
+  ConfirmAction,
+} from '@/lib/contracts';
 import { CartPanel } from '@/components/CartPanel';
 import { OrderTracker } from '@/components/OrderTracker';
 import { ToolTrace } from '@/components/ToolTrace';
-import type { ConfirmAction } from '@/lib/confirmation-gate';
 
 const STARTER_PROMPTS = [
   'Order something spicy under ₹300 that arrives in 30 minutes',

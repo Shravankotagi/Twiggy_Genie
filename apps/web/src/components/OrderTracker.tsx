@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { OrderResponse, OrderStatus } from '@twiggy/contracts';
+import type { OrderResponse, OrderStatus } from '@/lib/contracts';
 import { formatRupees, readApiError } from '@/lib/client-api';
 
 const STEPS: readonly OrderStatus[] = [
