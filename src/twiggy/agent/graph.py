@@ -174,6 +174,8 @@ async def run_genie_turn(
     model_name: str,
     model_caller: ModelCaller,
     max_steps: int = 8,
+    recent_orders: list[str] | None = None,
+    on_event: Callable[[dict[str, object]], Awaitable[None]] | None = None,
     tool_override_hook: Callable[[str, dict[str, object]], Awaitable[None]] | None = None,
 ) -> GenieTurnResult:
     """Execute one LangGraph agent turn against /mcp with code-enforced confirmation gate."""
@@ -185,6 +187,7 @@ async def run_genie_turn(
     system_instruction = build_genie_system_prompt(
         profile=profile,
         gate_prompt_hint=gate.gate_prompt_hint,
+        recent_orders=recent_orders,
     )
 
     initial_contents: list[types.Content] = [
@@ -207,9 +210,15 @@ async def run_genie_turn(
     ):
         await mcp_session.initialize()
         listed = await mcp_session.list_tools()
-        allowed_tools = [
-            t for t in listed.tools if not (t.name == "place_order" and not gate.allow_place_order)
-        ]
+        withheld_tools: set[str] = set()
+        if not gate.allow_place_order:
+            withheld_tools.add("place_order")
+        # Keep the active high-value preview intact between 1st and 2nd confirmation
+        if gate.next_high_value_confirmed and not gate.allow_place_order:
+            withheld_tools.update({"add_to_cart", "preview_order"})
+        elif gate.allow_place_order and gate_state.pending_high_value:
+            withheld_tools.add("preview_order")
+        allowed_tools = [t for t in listed.tools if t.name not in withheld_tools]
         declarations = [_mcp_tool_to_declaration(t) for t in allowed_tools]
 
         async def agent_node(state: _GenieGraphState) -> dict[str, object]:
@@ -257,9 +266,35 @@ async def run_genie_turn(
                     }
                 if tool_override_hook is not None:
                     await tool_override_hook(fc.name, effective_args)
+                if on_event is not None:
+                    await on_event(
+                        {
+                            "type": "tool-input-available",
+                            "toolCallId": fc.call_id,
+                            "toolName": fc.name,
+                            "input": effective_args,
+                        }
+                    )
 
                 raw_res = await mcp_session.call_tool(fc.name, effective_args)
                 is_err, parsed_output = _parse_mcp_call_result(raw_res)
+                if on_event is not None:
+                    if is_err:
+                        await on_event(
+                            {
+                                "type": "tool-output-error",
+                                "toolCallId": fc.call_id,
+                                "errorText": json.dumps(parsed_output),
+                            }
+                        )
+                    else:
+                        await on_event(
+                            {
+                                "type": "tool-output-available",
+                                "toolCallId": fc.call_id,
+                                "output": parsed_output,
+                            }
+                        )
                 recorded.append(
                     AgentToolCallRecord(
                         tool_call_id=fc.call_id,

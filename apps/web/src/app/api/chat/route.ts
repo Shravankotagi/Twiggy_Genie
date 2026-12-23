@@ -1,8 +1,17 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import { fetchBackend, getSessionCookie } from '@/lib/backend';
 
 export const maxDuration = 60;
+
+function safeTokenMatch(a: string | null, b: string | null): boolean {
+  if (!a || !b) {
+    return false;
+  }
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
 
 /** Thin Next.js streaming proxy forwarding chat turns to the Python LangGraph Genie agent. */
 export async function POST(req: NextRequest): Promise<Response> {
@@ -23,6 +32,13 @@ export async function POST(req: NextRequest): Promise<Response> {
     );
   }
   const me = (await meRes.json()) as { userId: string; csrfToken: string | null };
+  const clientCsrf = req.headers.get('x-csrf-token');
+  if (!safeTokenMatch(clientCsrf, me.csrfToken)) {
+    return NextResponse.json(
+      { error: { code: 'FORBIDDEN', message: 'Invalid or missing CSRF token' } },
+      { status: 403, headers: { 'x-request-id': requestId } },
+    );
+  }
 
   const bodyText = await req.text();
   const upstream = await fetchBackend('/api/chat', {

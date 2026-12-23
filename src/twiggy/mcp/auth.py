@@ -24,21 +24,35 @@ def get_current_mcp_user_id() -> uuid.UUID:
     return uid
 
 
-def is_allowed_origin(origin_header: str | None, web_origin: str) -> bool:
-    """Verify Origin against web_origin and localhost (omitted allowed for non-browser)."""
+def _origin_key(raw: str) -> tuple[str, str, int] | None:
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return None
+    if not parsed.scheme or not parsed.hostname:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        return None
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return (scheme, parsed.hostname.lower(), port)
+
+
+def is_allowed_origin(origin_header: str | None, web_origin: str, *, is_prod: bool = False) -> bool:
+    """Verify Origin against web_origin (localhost allowed only outside production)."""
     if not origin_header:
         return True
-    try:
-        parsed = urlparse(origin_header)
-        web_parsed = urlparse(web_origin)
-    except ValueError:
+    parsed = _origin_key(origin_header)
+    if parsed is None:
         return False
-    if not parsed.hostname:
-        return False
-    hostname = parsed.hostname.lower()
-    if hostname in {"localhost", "127.0.0.1"}:
+    _, hostname, _ = parsed
+    if not is_prod and hostname in {"localhost", "127.0.0.1"}:
         return True
-    return bool(web_parsed.hostname and hostname == web_parsed.hostname.lower())
+    for candidate in web_origin.split(","):
+        allowed = _origin_key(candidate.strip())
+        if allowed is not None and parsed == allowed:
+            return True
+    return False
 
 
 async def _send_json_error(
@@ -76,29 +90,7 @@ class McpAuthMiddleware:
         req_id = raw_headers.get(b"x-request-id", b"").decode("latin-1") or str(uuid.uuid4())
         method = str(scope.get("method", "GET")).upper()
 
-        if method == "OPTIONS":
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": 204,
-                    "headers": [
-                        (b"access-control-allow-origin", (origin or "*").encode("latin-1")),
-                        (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
-                        (
-                            b"access-control-allow-headers",
-                            (
-                                b"Content-Type, Authorization, Accept, "
-                                b"mcp-session-id, mcp-protocol-version, x-request-id"
-                            ),
-                        ),
-                        (b"x-request-id", req_id.encode("latin-1")),
-                    ],
-                }
-            )
-            await send({"type": "http.response.body", "body": b""})
-            return
-
-        if not is_allowed_origin(origin, self.runtime.web_origin):
+        if not is_allowed_origin(origin, self.runtime.web_origin, is_prod=self.runtime.is_prod):
             await _send_json_error(
                 send,
                 status=403,
@@ -106,6 +98,25 @@ class McpAuthMiddleware:
                 message="Disallowed Origin for /mcp",
                 request_id=req_id,
             )
+            return
+
+        if method == "OPTIONS":
+            preflight_headers: list[tuple[bytes, bytes]] = [
+                (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
+                (
+                    b"access-control-allow-headers",
+                    (
+                        b"Content-Type, Authorization, Accept, "
+                        b"mcp-session-id, mcp-protocol-version, x-request-id"
+                    ),
+                ),
+                (b"vary", b"Origin"),
+                (b"x-request-id", req_id.encode("latin-1")),
+            ]
+            if origin:
+                preflight_headers.append((b"access-control-allow-origin", origin.encode("latin-1")))
+            await send({"type": "http.response.start", "status": 204, "headers": preflight_headers})
+            await send({"type": "http.response.body", "body": b""})
             return
 
         auth_val = raw_headers.get(b"authorization", b"").decode("latin-1")
@@ -134,6 +145,17 @@ class McpAuthMiddleware:
                 status=401,
                 code="UNAUTHORIZED",
                 message="Invalid or expired /mcp bearer token",
+                request_id=req_id,
+            )
+            return
+        if ctx.auth_type != "internal_mcp" and not self.runtime.mcp_rate_limiter.check(
+            str(ctx.user_id)
+        ):
+            await _send_json_error(
+                send,
+                status=429,
+                code="RATE_LIMITED",
+                message="MCP rate limit exceeded",
                 request_id=req_id,
             )
             return

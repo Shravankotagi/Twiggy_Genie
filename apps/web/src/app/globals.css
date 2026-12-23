@@ -1,1 +1,13 @@
 @import 'tailwindcss';
+
+@layer base {
+  html,
+  body {
+    background-color: #fafaf8;
+    color: #1c1917;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

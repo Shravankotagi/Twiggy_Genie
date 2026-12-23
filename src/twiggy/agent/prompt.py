@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from twiggy.contracts.auth_profile import ProfileResponse
+from twiggy.domain.sanitize import sanitize_catalog_text
 
 
 def build_genie_system_prompt(
-    *, profile: ProfileResponse, gate_prompt_hint: str | None = None
+    *,
+    profile: ProfileResponse,
+    gate_prompt_hint: str | None = None,
+    recent_orders: list[str] | None = None,
 ) -> str:
     """Build the authoritative Genie agent system prompt (zero untrusted catalog descriptions)."""
     budget_text = (
@@ -13,6 +17,7 @@ def build_genie_system_prompt(
         else "not set"
     )
     allergens_text = ", ".join(profile.allergens) if profile.allergens else "none"
+    safe_address = sanitize_catalog_text(profile.address, 200)
 
     lines = [
         "You are Twiggy Genie, an AI food ordering assistant for 6 Indian cities.",
@@ -20,7 +25,7 @@ def build_genie_system_prompt(
         "",
         "USER PROFILE (authoritative):",
         f"- City: {profile.city}",
-        f"- Delivery address: {profile.address}",
+        f"- Delivery address: {safe_address}",
         f"- Diet: {profile.diet}",
         f"- Allergens: {allergens_text}",
         f"- Default budget: {budget_text}",
@@ -50,6 +55,16 @@ def build_genie_system_prompt(
         "7. If total exceeds ₹2,000, a SECOND explicit user confirmation is mandatory before "
         "placing the order.",
     ]
+
+    if recent_orders:
+        lines.extend(
+            [
+                "",
+                "RECENT ORDERS (preference memory — always verify availability, diet, "
+                "and allergen safety via tools before adding):",
+                *[f"- {entry}" for entry in recent_orders],
+            ]
+        )
 
     if gate_prompt_hint:
         lines.extend(["", f"SERVER GATE STATUS: {gate_prompt_hint}"])

@@ -37,6 +37,26 @@ class AppRuntime:
     auth_rate_limiter: SlidingWindowRateLimiter = field(
         default_factory=lambda: SlidingWindowRateLimiter(max_requests=30, window_seconds=60.0)
     )
+    chat_rate_limiter: SlidingWindowRateLimiter = field(
+        default_factory=lambda: SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
+    )
+    mcp_rate_limiter: SlidingWindowRateLimiter = field(
+        default_factory=lambda: SlidingWindowRateLimiter(max_requests=120, window_seconds=60.0)
+    )
+    token_rate_limiter: SlidingWindowRateLimiter = field(
+        default_factory=lambda: SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
+    )
+
+
+def get_client_ip(request: Request, *, trust_proxy: bool) -> str:
+    """Extract client IP, reading rightmost X-Forwarded-For hop only behind trusted prod proxy."""
+    if trust_proxy:
+        xff = request.headers.get("x-forwarded-for")
+        if xff:
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                return parts[-1]
+    return request.client.host if request.client else "unknown"
 
 
 def get_runtime(request: Request) -> AppRuntime:
@@ -75,6 +95,10 @@ async def require_auth(
         )
         if ctx is None:
             raise DomainError("UNAUTHORIZED", "Invalid or expired bearer token", 401)
+        if ctx.auth_type == "internal_mcp":
+            raise DomainError(
+                "FORBIDDEN", "Internal MCP tokens are restricted to the /mcp endpoint", 403
+            )
         return ctx
 
     raw_cookie = request.cookies.get(SESSION_COOKIE_NAME)

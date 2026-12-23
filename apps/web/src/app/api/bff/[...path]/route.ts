@@ -26,14 +26,36 @@ async function handleProxy(
 ): Promise<Response> {
   const { path } = await context.params;
   const firstSegment = path[0];
-  if (!firstSegment || !ALLOWED_PREFIXES.has(firstSegment)) {
+  const hasUnsafeSegment = path.some(
+    (seg) =>
+      !seg ||
+      seg === '.' ||
+      seg === '..' ||
+      seg.includes('/') ||
+      seg.includes('\\') ||
+      seg.includes('%') ||
+      seg.includes('?') ||
+      seg.includes('#'),
+  );
+  if (!firstSegment || !ALLOWED_PREFIXES.has(firstSegment) || hasUnsafeSegment) {
     return NextResponse.json(
       { error: { code: 'NOT_FOUND', message: 'Unknown API path' } },
       { status: 404 },
     );
   }
 
-  const targetPath = `/api/${path.join('/')}${req.nextUrl.search}`;
+  const normalizedPathname = new URL(`/api/${path.join('/')}`, 'http://localhost').pathname;
+  if (
+    normalizedPathname !== `/api/${firstSegment}` &&
+    !normalizedPathname.startsWith(`/api/${firstSegment}/`)
+  ) {
+    return NextResponse.json(
+      { error: { code: 'NOT_FOUND', message: 'Unknown API path' } },
+      { status: 404 },
+    );
+  }
+
+  const targetPath = `${normalizedPathname}${req.nextUrl.search}`;
   const requestId = req.headers.get('x-request-id') ?? randomUUID();
   const sessionToken = await getSessionCookie();
   const csrfToken = req.headers.get('x-csrf-token');
@@ -61,6 +83,7 @@ async function handleProxy(
     sessionToken,
     csrfToken,
     requestId,
+    signal: req.signal,
   });
 
   const upstreamContentType = upstream.headers.get('content-type') ?? '';

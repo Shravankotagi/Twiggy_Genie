@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from twiggy.api.deps import (
     SESSION_COOKIE_NAME,
     AppRuntime,
+    get_client_ip,
     get_db_session,
     get_runtime,
     require_auth,
@@ -37,7 +38,7 @@ async def post_signup(
     runtime: AppRuntime = Depends(get_runtime),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request, trust_proxy=runtime.is_prod)
     if not runtime.auth_rate_limiter.check(f"signup:{ip}"):
         raise DomainError("RATE_LIMITED", "Too many signup attempts", 429)
     user, raw_session, csrf_token = await signup_user(session, payload)
@@ -53,7 +54,7 @@ async def post_login(
     runtime: AppRuntime = Depends(get_runtime),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request, trust_proxy=runtime.is_prod)
     if not runtime.auth_rate_limiter.check(f"login:{ip}"):
         raise DomainError("RATE_LIMITED", "Too many login attempts", 429)
     user, raw_session, csrf_token = await login_user(session, payload)
@@ -66,12 +67,19 @@ async def post_logout(
     request: Request,
     response: Response,
     _auth: AuthContext = Depends(require_auth),
+    runtime: AppRuntime = Depends(get_runtime),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, bool]:
     raw_cookie = request.cookies.get(SESSION_COOKIE_NAME)
     if raw_cookie:
         await logout_session(session, raw_cookie)
-    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=runtime.is_prod,
+        samesite="lax",
+    )
     return {"ok": True}
 
 

@@ -9,20 +9,42 @@ import type {
   CartView,
   ChatMessageDto,
   ChatThreadDto,
+  ConfirmAction,
   OrderResponse,
   ProfileResponse,
   ToolTraceEntryDto,
-  ConfirmAction,
 } from '@/lib/contracts';
+import { formatRupees } from '@/lib/client-api';
+import { ALLERGEN_LABELS, ORDER_STATUS_LABELS } from '@/lib/ui-labels';
 import { CartPanel } from '@/components/CartPanel';
+import { ChatFoodCards } from '@/components/ChatFoodCards';
+import { DietBadge } from '@/components/FoodBadges';
+import { MarkdownText } from '@/components/MarkdownText';
 import { OrderTracker } from '@/components/OrderTracker';
 import { ToolTrace } from '@/components/ToolTrace';
 
-const STARTER_PROMPTS = [
-  'Order something spicy under ₹300 that arrives in 30 minutes',
-  'Show me vegetarian options nearby',
-  'What desserts are safe for me?',
-] as const;
+const STARTER_PROMPTS: readonly { icon: string; label: string; prompt: string }[] = [
+  {
+    icon: '🌶️',
+    label: 'Spicy under ₹300 · ≤30m',
+    prompt: 'Order something spicy under ₹300 that arrives in 30 minutes',
+  },
+  {
+    icon: '🥗',
+    label: 'Top-rated nearby picks',
+    prompt: 'Show me popular vegetarian options nearby',
+  },
+  {
+    icon: '⚡',
+    label: 'Order my usual',
+    prompt: 'What did I order recently? Suggest my usual or a great repeat!',
+  },
+  {
+    icon: '🍮',
+    label: 'Safe desserts under ₹150',
+    prompt: 'What desserts under ₹150 are safe for me?',
+  },
+];
 
 function uiMessageToToolTrace(msg: UIMessage): ToolTraceEntryDto[] {
   const entries: ToolTraceEntryDto[] = [];
@@ -53,6 +75,7 @@ function dtoToUiMessage(dto: ChatMessageDto): UIMessage {
 export function ChatWorkspace() {
   const router = useRouter();
   const [booting, setBooting] = useState(true);
+  const [slowBoot, setSlowBoot] = useState(false);
   const [csrfToken, setCsrfToken] = useState('');
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
   const [cart, setCart] = useState<CartView | null>(null);
@@ -62,7 +85,14 @@ export function ChatWorkspace() {
   const [savedTraces, setSavedTraces] = useState<Record<string, ToolTraceEntryDto[]>>({});
   const [latestOrder, setLatestOrder] = useState<OrderResponse | null>(null);
   const [inputText, setInputText] = useState('');
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const threadIdRef = useRef<string | undefined>(undefined);
+  const csrfRef = useRef('');
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    csrfRef.current = csrfToken;
+  }, [csrfToken]);
 
   const refreshSidebarState = useCallback(async (threadIdToLoad?: string) => {
     const [cartRes, ordersRes, threadsRes] = await Promise.all([
@@ -95,7 +125,11 @@ export function ChatWorkspace() {
       new DefaultChatTransport({
         api: '/api/chat',
         fetch: async (url, init) => {
-          const res = await fetch(url, init);
+          const headers = new Headers(init?.headers);
+          if (csrfRef.current) {
+            headers.set('x-csrf-token', csrfRef.current);
+          }
+          const res = await fetch(url, { ...init, headers });
           const serverThreadId = res.headers.get('x-thread-id');
           if (serverThreadId) {
             threadIdRef.current = serverThreadId;
@@ -114,25 +148,48 @@ export function ChatWorkspace() {
   });
 
   useEffect(() => {
+    const slowTimer = setTimeout(() => {
+      setSlowBoot(true);
+    }, 3500);
+
     async function bootstrap() {
-      const meRes = await fetch('/api/bff/auth/me');
-      if (!meRes.ok) {
-        router.push('/login');
-        return;
-      }
-      const me = (await meRes.json()) as { csrfToken: string | null };
-      setCsrfToken(me.csrfToken ?? '');
+      try {
+        const meRes = await fetch('/api/bff/auth/me');
+        if (!meRes.ok) {
+          router.push('/login');
+          return;
+        }
+        const me = (await meRes.json()) as { csrfToken: string | null };
+        const tok = me.csrfToken ?? '';
+        csrfRef.current = tok;
+        setCsrfToken(tok);
 
-      const profRes = await fetch('/api/bff/profile');
-      if (profRes.ok) {
-        setProfile((await profRes.json()) as ProfileResponse);
-      }
+        const profRes = await fetch('/api/bff/profile');
+        if (profRes.ok) {
+          setProfile((await profRes.json()) as ProfileResponse);
+        }
 
-      await refreshSidebarState();
-      setBooting(false);
+        await refreshSidebarState();
+        setBooting(false);
+      } catch {
+        setSlowBoot(true);
+      } finally {
+        clearTimeout(slowTimer);
+      }
     }
     void bootstrap();
+    return () => {
+      clearTimeout(slowTimer);
+    };
   }, [router, refreshSidebarState]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, status]);
+
+  const handleOrderUpdated = useCallback((updated: OrderResponse) => {
+    setLatestOrder(updated);
+  }, []);
 
   async function selectThread(threadId: string) {
     const res = await fetch(`/api/bff/chat/threads/${threadId}`);
@@ -227,59 +284,83 @@ export function ChatWorkspace() {
 
   if (booting) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-6xl items-center justify-center p-8 text-sm text-neutral-600">
-        Loading Twiggy Genie…
-      </main>
+      <div className="min-h-screen bg-[#FAFAF8]">
+        <div className="h-14 border-b border-stone-200 bg-white px-4" />
+        <div className="mx-auto grid max-w-6xl grid-cols-1 gap-5 p-4 lg:grid-cols-12">
+          <div className="h-[72vh] animate-pulse rounded-2xl border border-stone-200 bg-white p-6 lg:col-span-8">
+            <div className="h-6 w-48 rounded-lg bg-stone-200" />
+            <div className="mt-4 h-4 w-72 rounded bg-stone-100" />
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <div className="h-12 rounded-xl bg-stone-100" />
+              <div className="h-12 rounded-xl bg-stone-100" />
+            </div>
+          </div>
+          <div className="h-64 animate-pulse rounded-2xl border border-stone-200 bg-white p-5 lg:col-span-4" />
+        </div>
+        {slowBoot && (
+          <div className="mt-2 text-center text-xs text-stone-500">
+            Waking kitchen concierge…{' '}
+            <Link href="/login" className="font-semibold text-[#EA4C14] hover:underline">
+              Sign in instead →
+            </Link>
+          </div>
+        )}
+      </div>
     );
   }
 
   const isBusy = status === 'streaming' || status === 'submitted';
+  const itemCount = cart?.items.reduce((sum, i) => sum + i.quantity, 0) ?? 0;
 
   return (
-    <div className="min-h-screen bg-neutral-50">
-      <header className="border-b border-neutral-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <span className="rounded-lg bg-orange-600 px-2.5 py-1 text-sm font-bold text-white">
-              Twiggy Genie
+    <div className="flex min-h-screen flex-col bg-[#FAFAF8] lg:h-screen lg:overflow-hidden">
+      <header className="shrink-0 border-b border-stone-200 bg-white">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#EA4C14] px-2.5 py-1 text-xs font-extrabold tracking-tight text-white shadow-sm">
+              <span className="sm:hidden">Genie</span>
+              <span className="hidden sm:inline">Twiggy Genie</span>
             </span>
             {profile && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-600">
-                <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 font-medium text-neutral-800">
-                  {profile.city}
-                </span>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
-                  {profile.diet}
+              <Link
+                href="/settings"
+                className="flex min-w-0 shrink items-center gap-1.5 rounded-full border border-stone-200 bg-[#FAFAF8] px-2.5 py-1 text-xs hover:border-stone-300"
+              >
+                <span className="truncate font-semibold text-stone-800">{profile.city}</span>
+                <span className="hidden text-stone-300 sm:inline">|</span>
+                <span className="hidden shrink-0 sm:inline-flex">
+                  <DietBadge diet={profile.diet} />
                 </span>
                 {profile.allergens.length > 0 && (
-                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800">
-                    no {profile.allergens.join(', ')}
+                  <span className="hidden truncate text-[11px] font-medium text-amber-800 md:inline">
+                    · No {profile.allergens.map((a) => ALLERGEN_LABELS[a] ?? a).join(', ')}
                   </span>
                 )}
-              </div>
+              </Link>
             )}
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex shrink-0 items-center gap-1.5 text-xs sm:gap-2">
             <button
               type="button"
               onClick={startNewChat}
-              className="rounded-lg border border-neutral-300 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50"
+              className="rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 font-semibold text-stone-700 hover:bg-stone-50 sm:px-3"
             >
-              New Chat
+              <span className="sm:hidden">+ New</span>
+              <span className="hidden sm:inline">+ New Order</span>
             </button>
             <Link
               href="/settings"
-              className="rounded-lg border border-neutral-300 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50"
+              className="rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 font-semibold text-stone-700 hover:bg-stone-50 sm:px-3"
             >
-              Settings & MCP Tokens
+              Profile
             </Link>
             <button
               type="button"
               onClick={() => {
                 void handleLogout();
               }}
-              className="rounded-lg border border-neutral-200 px-3 py-1.5 font-medium text-neutral-600 hover:bg-neutral-100"
+              className="hidden rounded-xl px-2.5 py-1.5 font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800 sm:inline-flex"
             >
               Sign out
             </button>
@@ -287,53 +368,69 @@ export function ChatWorkspace() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 lg:grid-cols-12">
-        <section className="flex min-h-[75vh] flex-col rounded-2xl border border-neutral-200 bg-white shadow-sm lg:col-span-8">
+      <main className="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-5 px-4 py-4 pb-20 lg:min-h-0 lg:grid-cols-12 lg:pb-4">
+        <section className="flex min-h-[68vh] flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_1px_4px_rgba(0,0,0,0.04)] lg:col-span-8 lg:min-h-0">
           {threads.length > 0 && (
-            <div className="flex items-center gap-2 overflow-x-auto border-b border-neutral-100 px-4 py-2 text-xs">
-              <span className="shrink-0 font-medium text-neutral-500">Chats:</span>
+            <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-stone-100 bg-[#FAFAF8]/60 px-4 py-2 text-xs">
+              <span className="shrink-0 font-semibold text-stone-400">Recent:</span>
               {threads.slice(0, 6).map((t) => (
                 <button
                   key={t.id}
                   type="button"
+                  title={t.title}
                   onClick={() => {
                     void selectThread(t.id);
                   }}
-                  className={`shrink-0 rounded-full px-3 py-1 ${
+                  className={`max-w-[165px] shrink-0 truncate rounded-full px-3 py-1 transition ${
                     activeThread?.id === t.id
-                      ? 'bg-orange-100 font-semibold text-orange-800'
-                      : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+                      ? 'bg-orange-100 font-semibold text-[#EA4C14]'
+                      : 'bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-100'
                   }`}
                 >
-                  {t.title.slice(0, 28)}
+                  {t.title}
                 </button>
               ))}
             </div>
           )}
 
-          <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
             {messages.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-neutral-200 bg-neutral-50 p-6">
-                <h2 className="text-lg font-semibold text-neutral-900">
-                  What are you craving today?
-                </h2>
-                <p className="mt-1 text-sm text-neutral-600">
-                  Genie searches restaurants over MCP, filters out allergens and incompatible diets
-                  in domain code, and never places an order until you say yes.
-                </p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {STARTER_PROMPTS.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      onClick={() => {
-                        void sendUserTurn(prompt);
-                      }}
-                      className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-medium text-neutral-700 hover:border-orange-400 hover:text-orange-700"
-                    >
-                      {prompt}
-                    </button>
-                  ))}
+              <div className="flex h-full min-h-[300px] items-center justify-center">
+                <div className="w-full max-w-xl rounded-2xl border border-orange-100 bg-gradient-to-b from-orange-50/60 to-white p-5 sm:p-6">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-[#EA4C14]">
+                      AI Food Concierge
+                    </span>
+                    {profile && (
+                      <span className="text-[11px] font-medium text-stone-500">
+                        Delivering in {profile.city}
+                      </span>
+                    )}
+                  </div>
+                  <h1 className="mt-2 text-xl font-extrabold tracking-tight text-stone-900">
+                    What are you craving today?
+                  </h1>
+                  <p className="mt-1 text-xs leading-relaxed text-stone-600 sm:text-sm">
+                    Every pick is automatically checked against your dietary and allergen
+                    preferences, and nothing is placed until you confirm.
+                  </p>
+                  <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {STARTER_PROMPTS.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => {
+                          void sendUserTurn(item.prompt);
+                        }}
+                        className="flex items-center gap-2.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-left text-xs font-semibold text-stone-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[#EA4C14] hover:bg-orange-50/40"
+                      >
+                        <span className="text-base" aria-hidden="true">
+                          {item.icon}
+                        </span>
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
@@ -353,14 +450,36 @@ export function ChatWorkspace() {
                   className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap ${
+                    className={`max-w-[90%] rounded-2xl px-4 py-3 sm:max-w-[82%] ${
                       isUser
-                        ? 'bg-orange-600 text-white'
-                        : 'border border-neutral-200 bg-neutral-50 text-neutral-900'
+                        ? 'rounded-br-sm bg-[#EA4C14] text-sm font-medium text-white shadow-sm'
+                        : 'rounded-bl-sm border border-stone-200 bg-[#FAFAF8] text-stone-900'
                     }`}
                   >
-                    {textContent || (isBusy ? 'Thinking…' : '')}
-                    {!isUser && <ToolTrace entries={traceEntries} />}
+                    {isUser ? (
+                      <p className="whitespace-pre-wrap leading-relaxed">{textContent}</p>
+                    ) : (
+                      <>
+                        {textContent ? (
+                          <MarkdownText content={textContent} />
+                        ) : (
+                          <p className="text-xs font-medium text-stone-500">
+                            {isBusy ? 'Checking safe menus near you…' : ''}
+                          </p>
+                        )}
+                        <ChatFoodCards
+                          traces={traceEntries}
+                          cart={cart}
+                          cartBusy={cartBusy}
+                          onUpdateQty={handleUpdateQty}
+                          onBrowseMenu={(restName, restId) => {
+                            void sendUserTurn(`Show me safe menu dishes from ${restName} (${restId})`);
+                          }}
+                          onOpenOrderTracker={() => setMobileSheetOpen(true)}
+                        />
+                        <ToolTrace entries={traceEntries} />
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -371,17 +490,18 @@ export function ChatWorkspace() {
                 {error.message}
               </div>
             )}
+            <div ref={messagesEndRef} />
           </div>
 
           {activeThread?.pendingConfirmationId && (
-            <div className="border-t border-amber-200 bg-amber-50 px-4 py-3">
+            <div className="shrink-0 border-t border-amber-200 bg-amber-50/90 px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-medium text-amber-900">
+                <p className="text-xs font-semibold text-amber-950">
                   {activeThread.pendingHighValue && !activeThread.highValueConfirmed
-                    ? 'Order exceeds ₹2,000. Step 1 of 2: give first confirmation or reply "yes".'
+                    ? 'Order is above ₹2,000 (Step 1 of 2): give first confirmation to proceed.'
                     : activeThread.pendingHighValue && activeThread.highValueConfirmed
-                      ? 'High-value order (>₹2,000). Step 2 of 2: click to place order.'
-                      : 'Order preview ready. Confirm to place your order.'}
+                      ? 'High-value safeguard (Step 2 of 2): confirm once more to place order.'
+                      : 'Ready to place your order? Confirm to send it to the kitchen.'}
                 </p>
                 {activeThread.pendingHighValue && !activeThread.highValueConfirmed ? (
                   <button
@@ -390,7 +510,7 @@ export function ChatWorkspace() {
                     onClick={() => {
                       void sendUserTurn('Yes, first confirmation for this order.', 'confirm');
                     }}
-                    className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                    className="rounded-xl bg-amber-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-800 disabled:opacity-50"
                   >
                     Give 1st Confirmation (&gt;₹2,000)
                   </button>
@@ -404,9 +524,9 @@ export function ChatWorkspace() {
                         'confirm_high_value',
                       );
                     }}
-                    className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+                    className="rounded-xl bg-[#EA4C14] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#D13F0C] disabled:opacity-50"
                   >
-                    Final Confirm &amp; Place Order (&gt;₹2,000)
+                    Final Confirm &amp; Place Order
                   </button>
                 ) : (
                   <button
@@ -415,7 +535,7 @@ export function ChatWorkspace() {
                     onClick={() => {
                       void sendUserTurn('Yes, confirm and place the order.', 'confirm');
                     }}
-                    className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+                    className="rounded-xl bg-[#EA4C14] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#D13F0C] disabled:opacity-50"
                   >
                     Confirm &amp; Place Order
                   </button>
@@ -428,7 +548,7 @@ export function ChatWorkspace() {
             onSubmit={(e) => {
               void handleFormSubmit(e);
             }}
-            className="flex items-center gap-2 border-t border-neutral-200 p-3"
+            className="flex shrink-0 items-center gap-2 border-t border-stone-200 bg-white p-3"
           >
             <input
               type="text"
@@ -436,8 +556,8 @@ export function ChatWorkspace() {
               onChange={(e) => {
                 setInputText(e.target.value);
               }}
-              placeholder="Ask Genie to order, swap dishes, or check your order…"
-              className="flex-1 rounded-xl border border-neutral-300 px-4 py-2.5 text-sm focus:border-orange-500 focus:outline-none"
+              placeholder="Ask Genie what to order or swap…"
+              className="flex-1 rounded-xl border border-stone-300 bg-[#FAFAF8] px-4 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-[#EA4C14] focus:bg-white focus:outline-none"
             />
             {isBusy ? (
               <button
@@ -445,7 +565,7 @@ export function ChatWorkspace() {
                 onClick={() => {
                   void stop();
                 }}
-                className="rounded-xl border border-neutral-300 px-4 py-2.5 text-sm font-semibold text-neutral-700 hover:bg-neutral-100"
+                className="rounded-xl border border-stone-300 px-4 py-2.5 text-sm font-semibold text-stone-700 hover:bg-stone-100"
               >
                 Stop
               </button>
@@ -453,7 +573,7 @@ export function ChatWorkspace() {
               <button
                 type="submit"
                 disabled={!inputText.trim()}
-                className="rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+                className="rounded-xl bg-[#EA4C14] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#D13F0C] disabled:opacity-45"
               >
                 Send
               </button>
@@ -461,24 +581,82 @@ export function ChatWorkspace() {
           </form>
         </section>
 
-        <aside className="flex flex-col gap-5 lg:col-span-4">
+        <aside className="hidden flex-col gap-4 overflow-y-auto pr-0.5 lg:col-span-4 lg:flex">
           <CartPanel
             cart={cart}
             loading={cartBusy}
             onUpdateQty={handleUpdateQty}
             onClearCart={handleClearCart}
+            hasPendingConfirmation={Boolean(activeThread?.pendingConfirmationId)}
+            onPreviewCheckout={() => {
+              void sendUserTurn('Please preview my current basket so I can confirm and place the order.');
+            }}
           />
           {latestOrder && (
             <OrderTracker
               order={latestOrder}
               csrfToken={csrfToken}
-              onOrderUpdated={(updated) => {
-                setLatestOrder(updated);
-              }}
+              onOrderUpdated={handleOrderUpdated}
             />
           )}
         </aside>
       </main>
+
+      {(itemCount > 0 || latestOrder !== null) && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white px-4 py-2.5 shadow-[0_-4px_16px_rgba(0,0,0,0.08)] lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileSheetOpen(true)}
+            className="flex w-full items-center justify-between rounded-xl bg-[#EA4C14] px-4 py-2.5 text-xs font-bold text-white"
+          >
+            <span>
+              {itemCount > 0
+                ? `${itemCount} ${itemCount === 1 ? 'item' : 'items'} · ${formatRupees(cart?.totalPaise ?? 0)}`
+                : `${latestOrder?.restaurantName ?? 'Order'} · ${
+                    latestOrder ? ORDER_STATUS_LABELS[latestOrder.status] : ''
+                  }`}
+            </span>
+            <span>{itemCount > 0 ? 'View Basket ↑' : 'Track Order ↑'}</span>
+          </button>
+        </div>
+      )}
+
+      {mobileSheetOpen && (
+        <div className="fixed inset-0 z-40 flex items-end bg-black/40 lg:hidden">
+          <div className="max-h-[85vh] w-full space-y-4 overflow-y-auto rounded-t-3xl bg-[#FAFAF8] p-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-stone-900">Basket &amp; Order</span>
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(false)}
+                className="rounded-lg border border-stone-300 bg-white px-3 py-1 text-xs font-semibold text-stone-700"
+              >
+                Close
+              </button>
+            </div>
+            <CartPanel
+              cart={cart}
+              loading={cartBusy}
+              onUpdateQty={handleUpdateQty}
+              onClearCart={handleClearCart}
+              hasPendingConfirmation={Boolean(activeThread?.pendingConfirmationId)}
+              onPreviewCheckout={() => {
+                setMobileSheetOpen(false);
+                void sendUserTurn(
+                  'Please preview my current basket so I can confirm and place the order.',
+                );
+              }}
+            />
+            {latestOrder && (
+              <OrderTracker
+                order={latestOrder}
+                csrfToken={csrfToken}
+                onOrderUpdated={handleOrderUpdated}
+              />
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

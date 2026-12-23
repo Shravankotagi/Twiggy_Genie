@@ -38,6 +38,7 @@ class _RequestMetricsMiddleware:
         self.counters["requests"] += 1
         raw_headers = dict(scope.get("headers", []))
         req_id = raw_headers.get(b"x-request-id", b"").decode("latin-1") or str(uuid.uuid4())
+        req_path = str(scope.get("path", ""))
         scope.setdefault("state", {})["request_id"] = req_id
 
         async def send_wrapper(message: Message) -> None:
@@ -45,10 +46,20 @@ class _RequestMetricsMiddleware:
                 status = int(message.get("status", 200))
                 if status >= 500:
                     self.counters["status5xx"] += 1
-                headers = [
-                    (k, v) for (k, v) in message.get("headers", []) if k.lower() != b"x-request-id"
-                ]
+                skip = {
+                    b"x-request-id",
+                    b"x-content-type-options",
+                    b"x-frame-options",
+                    b"referrer-policy",
+                }
+                headers = [(k, v) for (k, v) in message.get("headers", []) if k.lower() not in skip]
                 headers.append((b"x-request-id", req_id.encode("latin-1")))
+                headers.append((b"x-content-type-options", b"nosniff"))
+                headers.append((b"x-frame-options", b"DENY"))
+                headers.append((b"referrer-policy", b"strict-origin-when-cross-origin"))
+                if req_path.startswith(("/api/auth/", "/api/tokens", "/api/eval/")):
+                    headers = [(k, v) for (k, v) in headers if k.lower() != b"cache-control"]
+                    headers.append((b"cache-control", b"no-store"))
                 message = {**message, "headers": headers}
             await send(message)
 

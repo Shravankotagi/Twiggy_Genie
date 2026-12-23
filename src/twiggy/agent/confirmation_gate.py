@@ -77,10 +77,11 @@ def evaluate_confirmation_gate(
     approved_by_text = is_explicit_affirmative(user_text)
 
     if not approved_by_button and not approved_by_text:
+        has_cancel_or_edit = any(p.search(user_text.strip()) for p in _DISQUALIFYING_PATTERNS[1:])
         return ConfirmationGateDecision(
             allow_place_order=False,
             confirm_high_value=False,
-            next_high_value_confirmed=state.high_value_confirmed,
+            next_high_value_confirmed=(False if has_cancel_or_edit else state.high_value_confirmed),
             gate_prompt_hint=(
                 "The user has NOT explicitly confirmed the latest order preview yet. "
                 "Do NOT attempt to place the order; answer their request or ask clearly "
@@ -88,11 +89,7 @@ def evaluate_confirmation_gate(
             ),
         )
 
-    if (
-        state.pending_high_value
-        and not state.high_value_confirmed
-        and confirm_action != "confirm_high_value"
-    ):
+    if state.pending_high_value and not state.high_value_confirmed:
         return ConfirmationGateDecision(
             allow_place_order=False,
             confirm_high_value=False,

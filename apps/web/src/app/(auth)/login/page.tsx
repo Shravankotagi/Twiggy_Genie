@@ -29,33 +29,35 @@ export default function LoginPage() {
       router.push('/');
       router.refresh();
     } catch {
-      setError('Network error while logging in');
+      setError('Network error while signing in');
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-12">
-      <div className="rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm">
-        <div className="mb-6">
-          <span className="inline-block rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
+    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-5 py-8">
+      <div className="rounded-2xl border border-stone-200 bg-white p-7 shadow-[0_2px_10px_rgba(0,0,0,0.04)]">
+        <div className="mb-5">
+          <span className="inline-block rounded-full bg-orange-100 px-3 py-1 text-xs font-bold text-[#EA4C14]">
             Twiggy Genie
           </span>
-          <h1 className="mt-3 text-2xl font-bold text-neutral-900">Sign in to order</h1>
-          <p className="mt-1 text-sm text-neutral-600">
-            Your diet, allergens, cart, and order history stay isolated to your account.
+          <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-stone-900">
+            Welcome back
+          </h1>
+          <p className="mt-1 text-sm text-stone-600">
+            Sign in to order with your saved diet, allergen, and delivery preferences.
           </p>
         </div>
 
         {error && (
-          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
             {error}
           </div>
         )}
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-          <label className="flex flex-col gap-1 text-sm font-medium text-neutral-700">
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3.5">
+          <label className="flex flex-col gap-1 text-xs font-semibold text-stone-700">
             Email
             <input
               type="email"
@@ -64,12 +66,12 @@ export default function LoginPage() {
               onChange={(e) => {
                 setEmail(e.target.value);
               }}
-              className="rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+              className="rounded-xl border border-stone-300 bg-[#FAFAF8] px-3.5 py-2.5 text-sm text-stone-900 focus:border-[#EA4C14] focus:bg-white focus:outline-none"
               placeholder="you@example.com"
             />
           </label>
 
-          <label className="flex flex-col gap-1 text-sm font-medium text-neutral-700">
+          <label className="flex flex-col gap-1 text-xs font-semibold text-stone-700">
             Password
             <input
               type="password"
@@ -78,7 +80,7 @@ export default function LoginPage() {
               onChange={(e) => {
                 setPassword(e.target.value);
               }}
-              className="rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"
+              className="rounded-xl border border-stone-300 bg-[#FAFAF8] px-3.5 py-2.5 text-sm text-stone-900 focus:border-[#EA4C14] focus:bg-white focus:outline-none"
               placeholder="••••••••"
             />
           </label>
@@ -86,15 +88,15 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="mt-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+            className="mt-1 rounded-xl bg-[#EA4C14] px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#D13F0C] disabled:opacity-50"
           >
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-neutral-600">
+        <p className="mt-5 text-center text-sm text-stone-600">
           New to Twiggy Genie?{' '}
-          <Link href="/signup" className="font-semibold text-orange-600 hover:underline">
+          <Link href="/signup" className="font-bold text-[#EA4C14] hover:underline">
             Create an account
           </Link>
         </p>

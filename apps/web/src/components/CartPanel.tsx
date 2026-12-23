@@ -2,19 +2,37 @@
 
 import type { CartView } from '@/lib/contracts';
 import { formatRupees } from '@/lib/client-api';
+import { ALLERGEN_LABELS } from '@/lib/ui-labels';
+import { DietBadge, FssaiIcon, SpiceBadge } from '@/components/FoodBadges';
 
 interface CartPanelProps {
   cart: CartView | null;
   loading: boolean;
   onUpdateQty: (dishId: string, quantity: number) => Promise<void>;
   onClearCart: () => Promise<void>;
+  onPreviewCheckout?: () => void;
+  hasPendingConfirmation?: boolean;
 }
 
-export function CartPanel({ cart, loading, onUpdateQty, onClearCart }: CartPanelProps) {
+export function CartPanel({
+  cart,
+  loading,
+  onUpdateQty,
+  onClearCart,
+  onPreviewCheckout,
+  hasPendingConfirmation = false,
+}: CartPanelProps) {
   return (
-    <section className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm">
-      <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold text-neutral-900">Live Cart</h2>
+    <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-bold text-stone-900">Your Basket</h2>
+          {cart && cart.items.length > 0 && (
+            <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-bold text-[#EA4C14] tabular-nums">
+              {cart.items.reduce((sum, i) => sum + i.quantity, 0)}
+            </span>
+          )}
+        </div>
         {cart && cart.items.length > 0 && (
           <button
             type="button"
@@ -22,58 +40,75 @@ export function CartPanel({ cart, loading, onUpdateQty, onClearCart }: CartPanel
             onClick={() => {
               void onClearCart();
             }}
-            className="text-xs font-medium text-red-600 hover:underline disabled:opacity-50"
+            className="text-xs font-semibold text-stone-500 hover:text-red-600 disabled:opacity-50"
           >
-            Clear
+            Clear all
           </button>
         )}
       </div>
 
       {!cart || cart.items.length === 0 ? (
-        <p className="mt-3 text-sm text-neutral-500">
-          Your cart is empty. Ask Genie to search restaurants or add a dish.
-        </p>
+        <div className="mt-3 rounded-xl bg-[#FAFAF8] p-4 text-center">
+          <p className="text-xs font-medium text-stone-600">Your basket is empty</p>
+          <p className="mt-1 text-[11px] text-stone-400">
+            Ask Genie for a craving or tap + Add on any dish card.
+          </p>
+        </div>
       ) : (
         <div className="mt-3 flex flex-col gap-3">
-          <div className="flex items-center justify-between rounded-lg bg-neutral-50 px-3 py-2 text-xs">
-            <span className="font-semibold text-neutral-800">{cart.restaurantName}</span>
+          <div className="flex items-center justify-between rounded-xl bg-[#FAFAF8] px-3 py-2 text-xs">
+            <span className="truncate font-bold text-stone-900">{cart.restaurantName}</span>
             {cart.etaMinutes !== null && (
-              <span className="text-neutral-600">ETA ~{cart.etaMinutes} min</span>
+              <span className="shrink-0 rounded-full bg-[#E6F7EC] px-2 py-0.5 text-[11px] font-semibold text-[#0F6B46] tabular-nums">
+                ~{cart.etaMinutes} min
+              </span>
             )}
           </div>
 
-          <ul className="divide-y divide-neutral-100">
+          <ul className="divide-y divide-stone-100">
             {cart.items.map((item) => (
-              <li key={item.dishId} className="flex items-center justify-between py-2 text-sm">
-                <div className="pr-2">
-                  <p className="font-medium text-neutral-900">{item.name}</p>
-                  <p className="text-xs text-neutral-500">
-                    {formatRupees(item.unitPricePaise)} · spice {item.spiceLevel}/5
-                  </p>
+              <li key={item.dishId} className="flex items-center justify-between gap-2 py-2.5 text-sm">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <FssaiIcon kind={cart.effectiveDiet} />
+                    <p className="truncate text-[13px] font-semibold text-stone-900">{item.name}</p>
+                  </div>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <span className="text-xs text-stone-500 tabular-nums">
+                      {formatRupees(item.unitPricePaise)}
+                    </span>
+                    <SpiceBadge level={item.spiceLevel} />
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => {
-                      void onUpdateQty(item.dishId, item.quantity - 1);
-                    }}
-                    className="h-6 w-6 rounded border border-neutral-300 text-xs font-bold hover:bg-neutral-100"
-                  >
-                    -
-                  </button>
-                  <span className="w-4 text-center text-xs font-semibold">{item.quantity}</span>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => {
-                      void onUpdateQty(item.dishId, item.quantity + 1);
-                    }}
-                    className="h-6 w-6 rounded border border-neutral-300 text-xs font-bold hover:bg-neutral-100"
-                  >
-                    +
-                  </button>
-                  <span className="ml-1 w-14 text-right text-xs font-semibold text-neutral-800">
+                <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex items-center rounded-lg border border-orange-200 bg-orange-50/60">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        void onUpdateQty(item.dishId, item.quantity - 1);
+                      }}
+                      className="h-7 w-6 text-xs font-bold text-[#EA4C14] hover:bg-orange-100 disabled:opacity-50"
+                      aria-label={`Decrease ${item.name}`}
+                    >
+                      −
+                    </button>
+                    <span className="w-5 text-center text-xs font-bold text-stone-900 tabular-nums">
+                      {item.quantity}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        void onUpdateQty(item.dishId, item.quantity + 1);
+                      }}
+                      className="h-7 w-6 text-xs font-bold text-[#EA4C14] hover:bg-orange-100 disabled:opacity-50"
+                      aria-label={`Increase ${item.name}`}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <span className="w-14 text-right text-xs font-bold text-stone-900 tabular-nums">
                     {formatRupees(item.lineTotalPaise)}
                   </span>
                 </div>
@@ -81,23 +116,46 @@ export function CartPanel({ cart, loading, onUpdateQty, onClearCart }: CartPanel
             ))}
           </ul>
 
-          <div className="border-t border-neutral-200 pt-3">
-            <div className="flex items-center justify-between text-sm font-bold text-neutral-900">
-              <span>Total (no tax/fees in v1)</span>
-              <span>{formatRupees(cart.totalPaise)}</span>
+          <div className="space-y-1.5 border-t border-stone-200 pt-3 text-xs">
+            <div className="flex items-center justify-between text-stone-500">
+              <span>Item Total</span>
+              <span className="tabular-nums">{formatRupees(cart.totalPaise)}</span>
             </div>
-            <p className="mt-1 text-[11px] text-neutral-500">
-              Diet: {cart.effectiveDiet} · Allergens:{' '}
-              {cart.effectiveAllergens.length > 0 ? cart.effectiveAllergens.join(', ') : 'none'}
-            </p>
+            <div className="flex items-center justify-between text-stone-500">
+              <span>Delivery &amp; Partner Fee</span>
+              <span className="font-semibold text-[#0F6B46]">Free</span>
+            </div>
+            <div className="flex items-center justify-between pt-1 text-sm font-extrabold text-stone-900">
+              <span>To Pay</span>
+              <span className="tabular-nums">{formatRupees(cart.totalPaise)}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <DietBadge diet={cart.effectiveDiet} />
+              {cart.effectiveAllergens.length > 0 && (
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                  No {cart.effectiveAllergens.map((a) => ALLERGEN_LABELS[a] ?? a).join(', ')}
+                </span>
+              )}
+            </div>
           </div>
 
           {cart.warnings.length > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
               {cart.warnings.map((w) => (
                 <p key={w}>{w}</p>
               ))}
             </div>
+          )}
+
+          {onPreviewCheckout && !hasPendingConfirmation && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={onPreviewCheckout}
+              className="w-full rounded-xl bg-[#EA4C14] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#D13F0C] disabled:opacity-50"
+            >
+              Review &amp; Place Order · {formatRupees(cart.totalPaise)}
+            </button>
           )}
         </div>
       )}

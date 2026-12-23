@@ -14,9 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from twiggy.contracts.commerce import OrderStatus
 from twiggy.db.models import OrderEvent
-from twiggy.domain.order_service import DEFAULT_ORDER_TRANSITION_DELAY_MS
-
-ORDER_EVENT_CHANNEL: Final[str] = "order_events"
+from twiggy.domain.order_service import DEFAULT_ORDER_TRANSITION_DELAY_MS, ORDER_EVENT_CHANNEL
 
 _NEXT_STATUS: Final[dict[OrderStatus, tuple[OrderStatus, str]]] = {
     "PLACED": ("ACCEPTED", "Restaurant accepted your order"),

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -11,13 +13,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twiggy.agent.confirmation_gate import ConfirmAction, ConfirmationGateState
-from twiggy.agent.graph import GoogleGenaiCaller, ModelCaller, run_genie_turn
+from twiggy.agent.graph import GenieTurnResult, GoogleGenaiCaller, ModelCaller, run_genie_turn
 from twiggy.api.deps import AppRuntime, get_db_session, get_runtime, require_auth
 from twiggy.config import mint_internal_mcp_token
 from twiggy.contracts.commerce import AppendChatTurnRequest, ToolTraceEntryDto
 from twiggy.domain.auth import AuthContext
 from twiggy.domain.chat_service import append_chat_turn, create_chat_thread, get_chat_thread
 from twiggy.domain.errors import DomainError
+from twiggy.domain.order_service import get_recent_order_preferences
 from twiggy.domain.profile_service import get_profile
 
 router = APIRouter(prefix="/api", tags=["genie-chat"])
@@ -68,28 +71,38 @@ async def post_chat(
     session: AsyncSession = Depends(get_db_session),
 ) -> StreamingResponse:
     """Execute one LangGraph + google-genai Genie turn over /mcp and stream UIMessageChunks."""
+    if not runtime.chat_rate_limiter.check(str(auth.user_id)):
+        raise DomainError("RATE_LIMITED", "Too many chat requests. Please wait a moment.", 429)
+
     model_caller: ModelCaller | None = getattr(request.app.state, "model_caller_override", None)
     if model_caller is None:
         if not runtime.google_api_key:
             raise DomainError("CONFLICT", "GOOGLE_GENERATIVE_AI_API_KEY not configured", 503)
         model_caller = GoogleGenaiCaller(api_key=runtime.google_api_key)
 
-    history = _extract_history(payload.messages)
+    client_history = _extract_history(payload.messages)
     user_text = ""
-    for r, text in reversed(history):
+    for r, text in reversed(client_history):
         if r == "user":
             user_text = text
             break
 
     profile = await get_profile(session, auth.user_id)
     if payload.threadId:
-        thread, _ = await get_chat_thread(session, user_id=auth.user_id, thread_id=payload.threadId)
+        thread, db_msgs = await get_chat_thread(
+            session, user_id=auth.user_id, thread_id=payload.threadId
+        )
+        # Load authoritative persisted history rather than trusting client-supplied assistant turns
+        history: list[tuple[str, str]] = [(str(m.role), m.content) for m in db_msgs]
     else:
         thread = await create_chat_thread(
             session,
             user_id=auth.user_id,
             title=(user_text[:60] if user_text else "New order chat"),
         )
+        history = []
+
+    recent_orders = await get_recent_order_preferences(session, user_id=auth.user_id, limit=5)
 
     req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
     internal_token = mint_internal_mcp_token(
@@ -107,87 +120,97 @@ async def post_chat(
             timeout=30.0,
         )
 
-    turn_result = await run_genie_turn(
-        mcp_url="http://internal-mcp/mcp",
-        mcp_http_client_factory=mcp_client_factory,
-        profile=profile,
-        history_messages=history,
-        user_text=user_text,
-        gate_state=ConfirmationGateState(
-            pending_confirmation_id=thread.pendingConfirmationId,
-            pending_high_value=thread.pendingHighValue,
-            high_value_confirmed=thread.highValueConfirmed,
-        ),
-        confirm_action=payload.confirmAction,
-        model_name=runtime.gemini_model,
-        model_caller=model_caller,
-    )
-
-    trace_dtos = [
-        ToolTraceEntryDto(
-            toolCallId=tc.tool_call_id,
-            toolName=tc.tool_name,
-            args=tc.args,
-            result=None if tc.is_error else tc.output,
-            error=json.dumps(tc.output) if tc.is_error else None,
-        )
-        for tc in turn_result.tool_calls
-    ]
-
-    await append_chat_turn(
-        session,
-        user_id=auth.user_id,
-        thread_id=thread.id,
-        payload=AppendChatTurnRequest(
-            userMessage=user_text,
-            assistantMessage=turn_result.assistant_text,
-            toolTrace=trace_dtos,
-            pendingConfirmationId=turn_result.next_pending_confirmation_id,
-            pendingHighValue=turn_result.next_pending_high_value,
-            highValueConfirmed=turn_result.next_high_value_confirmed,
-        ),
+    gate_state = ConfirmationGateState(
+        pending_confirmation_id=thread.pendingConfirmationId,
+        pending_high_value=thread.pendingHighValue,
+        high_value_confirmed=thread.highValueConfirmed,
     )
 
     async def stream_ui_chunks() -> AsyncIterator[str]:
         msg_id = f"msg-{uuid.uuid4()}"
         txt_id = f"txt-{uuid.uuid4()}"
-        yield _sse_line({"type": "start", "messageId": msg_id})
-        if turn_result.tool_calls:
-            yield _sse_line({"type": "start-step"})
-            for tc in turn_result.tool_calls:
-                yield _sse_line(
-                    {
-                        "type": "tool-input-available",
-                        "toolCallId": tc.tool_call_id,
-                        "toolName": tc.tool_name,
-                        "input": tc.args,
-                    }
-                )
-                if tc.is_error:
-                    yield _sse_line(
-                        {
-                            "type": "tool-output-error",
-                            "toolCallId": tc.tool_call_id,
-                            "errorText": json.dumps(tc.output),
-                        }
-                    )
-                else:
-                    yield _sse_line(
-                        {
-                            "type": "tool-output-available",
-                            "toolCallId": tc.tool_call_id,
-                            "output": tc.output,
-                        }
-                    )
-            yield _sse_line({"type": "finish-step"})
+        queue: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
 
-        yield _sse_line({"type": "start-step"})
-        yield _sse_line({"type": "text-start", "id": txt_id})
-        yield _sse_line({"type": "text-delta", "id": txt_id, "delta": turn_result.assistant_text})
-        yield _sse_line({"type": "text-end", "id": txt_id})
-        yield _sse_line({"type": "finish-step"})
-        yield _sse_line({"type": "finish"})
-        yield _sse_line("[DONE]")
+        async def _emit(ev: dict[str, object]) -> None:
+            await queue.put(ev)
+
+        async def _run_turn() -> GenieTurnResult:
+            try:
+                return await run_genie_turn(
+                    mcp_url="http://internal-mcp/mcp",
+                    mcp_http_client_factory=mcp_client_factory,
+                    profile=profile,
+                    history_messages=history,
+                    user_text=user_text,
+                    gate_state=gate_state,
+                    confirm_action=payload.confirmAction,
+                    model_name=runtime.gemini_model,
+                    model_caller=model_caller,
+                    recent_orders=recent_orders,
+                    on_event=_emit,
+                )
+            finally:
+                await queue.put(None)
+
+        yield _sse_line({"type": "start", "messageId": msg_id})
+        turn_task = asyncio.create_task(_run_turn())
+        started_tool_step = False
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                if not started_tool_step:
+                    yield _sse_line({"type": "start-step"})
+                    started_tool_step = True
+                yield _sse_line(item)
+
+            if started_tool_step:
+                yield _sse_line({"type": "finish-step"})
+
+            turn_result = await turn_task
+            trace_dtos = [
+                ToolTraceEntryDto(
+                    toolCallId=tc.tool_call_id,
+                    toolName=tc.tool_name,
+                    args=tc.args,
+                    result=None if tc.is_error else tc.output,
+                    error=json.dumps(tc.output) if tc.is_error else None,
+                )
+                for tc in turn_result.tool_calls
+            ]
+
+            async with runtime.session_factory() as write_sess:
+                await append_chat_turn(
+                    write_sess,
+                    user_id=auth.user_id,
+                    thread_id=thread.id,
+                    payload=AppendChatTurnRequest(
+                        userMessage=user_text,
+                        assistantMessage=turn_result.assistant_text,
+                        toolTrace=trace_dtos,
+                        pendingConfirmationId=turn_result.next_pending_confirmation_id,
+                        pendingHighValue=turn_result.next_pending_high_value,
+                        highValueConfirmed=turn_result.next_high_value_confirmed,
+                    ),
+                )
+
+            yield _sse_line({"type": "start-step"})
+            yield _sse_line({"type": "text-start", "id": txt_id})
+            yield _sse_line(
+                {"type": "text-delta", "id": txt_id, "delta": turn_result.assistant_text}
+            )
+            yield _sse_line({"type": "text-end", "id": txt_id})
+            yield _sse_line({"type": "finish-step"})
+            yield _sse_line({"type": "finish"})
+            yield _sse_line("[DONE]")
+        except Exception as err:
+            if not turn_task.done():
+                turn_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await turn_task
+            yield _sse_line({"type": "error", "errorText": str(err) or "Chat turn failed"})
+            yield _sse_line("[DONE]")
 
     return StreamingResponse(
         stream_ui_chunks(),

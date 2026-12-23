@@ -4,12 +4,13 @@ import uuid
 from datetime import UTC, datetime
 from typing import cast
 
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twiggy.contracts.auth_profile import DietType
 from twiggy.contracts.commerce import AddToCartInput, CartItemView, CartView, VegType
-from twiggy.db.models import Cart, CartItem, Dish, Profile, Restaurant
+from twiggy.db.models import Cart, CartItem, ChatThread, Dish, Profile, Restaurant
 from twiggy.domain.allergens import CanonicalAllergen, normalize_allergens
 from twiggy.domain.diet import find_allergen_conflicts, is_dish_allowed_for_diet, tighten_diet
 from twiggy.domain.errors import DomainError
@@ -19,13 +20,28 @@ from twiggy.domain.runtime import DomainRuntimeConfig
 from twiggy.domain.sanitize import sanitize_catalog_text
 
 
-async def _ensure_cart(session: AsyncSession, user_id: uuid.UUID) -> Cart:
-    cart = await session.scalar(select(Cart).where(Cart.user_id == user_id))
-    if cart is None:
-        cart = Cart(user_id=user_id, version=1, override_allergens=[])
-        session.add(cart)
-        await session.flush()
+async def _ensure_cart(
+    session: AsyncSession, user_id: uuid.UUID, *, lock_for_update: bool = False
+) -> Cart:
+    await session.execute(
+        pg_insert(Cart)
+        .values(user_id=user_id, version=1, override_allergens=[])
+        .on_conflict_do_nothing(index_elements=[Cart.user_id])
+    )
+    stmt = select(Cart).where(Cart.user_id == user_id)
+    if lock_for_update:
+        stmt = stmt.with_for_update()
+    cart = await session.scalar(stmt)
+    assert cart is not None
     return cart
+
+
+async def _invalidate_pending_confirmations(session: AsyncSession, user_id: uuid.UUID) -> None:
+    await session.execute(
+        update(ChatThread)
+        .where(ChatThread.user_id == user_id)
+        .values(pending_confirmation_id=None, pending_high_value=False, high_value_confirmed=False)
+    )
 
 
 def _merge_allergens(
@@ -172,27 +188,7 @@ async def add_to_cart(
         raise DomainError("NOT_FOUND", "Restaurant not found", 404)
 
     now_utc = config.fixed_now_utc or datetime.now(UTC)
-    if not is_restaurant_open_now(
-        is_open=rest_row.is_open,
-        open_hours=rest_row.open_hours,
-        enforce_open_hours=config.enforce_open_hours,
-        now_utc=now_utc,
-    ):
-        raise DomainError(
-            "RESTAURANT_CLOSED",
-            f"{sanitize_catalog_text(rest_row.name, 80)} is currently closed",
-            409,
-        )
-
-    cart = await _ensure_cart(session, user_id)
-    extra_allergens = normalize_allergens(params.overrideAllergens or [])
-    effective_diet = tighten_diet(
-        cast(DietType, profile.diet),
-        tighten_diet(cast(DietType, cart.override_diet or profile.diet), params.overrideDiet),
-    )
-    effective_allergens = _merge_allergens(
-        profile.allergens, cart.override_allergens, extra_allergens
-    )
+    cart = await _ensure_cart(session, user_id, lock_for_update=True)
 
     if params.quantity == 0:
         await session.execute(
@@ -208,8 +204,30 @@ async def add_to_cart(
             cart.max_total_paise = None
         cart.version += 1
         cart.updated_at = now_utc
+        await _invalidate_pending_confirmations(session, user_id)
         await session.commit()
         return await _build_cart_view(session, cart=cart, profile=profile, config=config)
+
+    if not is_restaurant_open_now(
+        is_open=rest_row.is_open,
+        open_hours=rest_row.open_hours,
+        enforce_open_hours=config.enforce_open_hours,
+        now_utc=now_utc,
+    ):
+        raise DomainError(
+            "RESTAURANT_CLOSED",
+            f"{sanitize_catalog_text(rest_row.name, 80)} is currently closed",
+            409,
+        )
+
+    extra_allergens = normalize_allergens(params.overrideAllergens or [])
+    effective_diet = tighten_diet(
+        cast(DietType, profile.diet),
+        tighten_diet(cast(DietType, cart.override_diet or profile.diet), params.overrideDiet),
+    )
+    effective_allergens = _merge_allergens(
+        profile.allergens, cart.override_allergens, extra_allergens
+    )
 
     if not is_dish_allowed_for_diet(
         veg_type=cast(VegType, dish.veg_type),
@@ -278,6 +296,7 @@ async def add_to_cart(
     cart.max_total_paise = new_cap_paise
     cart.version += 1
     cart.updated_at = now_utc
+    await _invalidate_pending_confirmations(session, user_id)
 
     await session.commit()
     return await _build_cart_view(session, cart=cart, profile=profile, config=config)
@@ -293,7 +312,7 @@ async def clear_cart(
     profile = await session.scalar(select(Profile).where(Profile.user_id == user_id))
     if profile is None:
         raise DomainError("NOT_FOUND", "User profile not found", 404)
-    cart = await _ensure_cart(session, user_id)
+    cart = await _ensure_cart(session, user_id, lock_for_update=True)
     await session.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
     cart.restaurant_id = None
     cart.override_diet = None
@@ -301,5 +320,6 @@ async def clear_cart(
     cart.max_total_paise = None
     cart.version += 1
     cart.updated_at = datetime.now(UTC)
+    await _invalidate_pending_confirmations(session, user_id)
     await session.commit()
     return await _build_cart_view(session, cart=cart, profile=profile, config=config)

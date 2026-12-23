@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Final, cast
 
-from sqlalchemy import and_, delete, select, update
+from sqlalchemy import and_, delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twiggy.contracts.auth_profile import DietType
@@ -22,6 +22,7 @@ from twiggy.contracts.commerce import (
 from twiggy.db.models import (
     Cart,
     CartItem,
+    ChatThread,
     Confirmation,
     Dish,
     Order,
@@ -40,6 +41,15 @@ from twiggy.domain.sanitize import sanitize_catalog_text
 HIGH_VALUE_THRESHOLD_PAISE: Final[int] = 200_000
 CONFIRMATION_TTL_MINUTES: Final[int] = 10
 DEFAULT_ORDER_TRANSITION_DELAY_MS: Final[int] = 20_000
+ORDER_EVENT_CHANNEL: Final[str] = "order_events"
+
+
+def _compute_snapshot_hash(items: list[CartItemView]) -> str:
+    payload = json.dumps(
+        [{"dishId": i.dishId, "qty": i.quantity, "line": i.lineTotalPaise} for i in items],
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 async def _load_and_validate_cart(
@@ -48,11 +58,15 @@ async def _load_and_validate_cart(
     user_id: uuid.UUID,
     config: DomainRuntimeConfig,
     now_utc: datetime,
+    lock_cart: bool = False,
 ) -> tuple[Profile, Cart, Restaurant, list[CartItemView], int, int, list[str]]:
     profile = await session.scalar(select(Profile).where(Profile.user_id == user_id))
     if profile is None:
         raise DomainError("NOT_FOUND", "User profile not found", 404)
-    cart = await session.scalar(select(Cart).where(Cart.user_id == user_id))
+    cart_stmt = select(Cart).where(Cart.user_id == user_id)
+    if lock_cart:
+        cart_stmt = cart_stmt.with_for_update()
+    cart = await session.scalar(cart_stmt)
     if cart is None or cart.restaurant_id is None:
         raise DomainError("CONFLICT", "Cart is empty", 409)
 
@@ -95,6 +109,12 @@ async def _load_and_validate_cart(
     total_paise = 0
     max_prep = 0
     for ci, dish in rows:
+        if dish.restaurant_id != cart.restaurant_id:
+            raise DomainError(
+                "MIXED_RESTAURANT_CART",
+                "Cart contains items from multiple restaurants. Clear cart first.",
+                409,
+            )
         if not is_dish_allowed_for_diet(
             veg_type=cast(VegType, dish.veg_type),
             jain_friendly=dish.jain_friendly,
@@ -173,13 +193,11 @@ async def preview_order(
         total_paise,
         eta_minutes,
         warnings,
-    ) = await _load_and_validate_cart(session, user_id=user_id, config=config, now_utc=now_utc)
-
-    snapshot_payload = json.dumps(
-        [{"dishId": i.dishId, "qty": i.quantity, "line": i.lineTotalPaise} for i in items],
-        sort_keys=True,
+    ) = await _load_and_validate_cart(
+        session, user_id=user_id, config=config, now_utc=now_utc, lock_cart=True
     )
-    snapshot_hash = hashlib.sha256(snapshot_payload.encode("utf-8")).hexdigest()
+
+    snapshot_hash = _compute_snapshot_hash(items)
     requires_high_value = total_paise > HIGH_VALUE_THRESHOLD_PAISE
     expires_at = now_utc + timedelta(minutes=CONFIRMATION_TTL_MINUTES)
 
@@ -285,8 +303,16 @@ async def place_order(
         total_paise,
         eta_minutes,
         _warnings,
-    ) = await _load_and_validate_cart(session, user_id=user_id, config=config, now_utc=now_utc)
-    if cart.id != conf.cart_id or cart.version != conf.cart_version:
+    ) = await _load_and_validate_cart(
+        session, user_id=user_id, config=config, now_utc=now_utc, lock_cart=True
+    )
+    snapshot_hash = _compute_snapshot_hash(items)
+    if (
+        cart.id != conf.cart_id
+        or cart.version != conf.cart_version
+        or conf.snapshot_hash != snapshot_hash
+        or conf.total_paise != total_paise
+    ):
         raise DomainError(
             "CONFIRMATION_INVALID",
             "Cart changed after preview. Please run preview_order again.",
@@ -365,6 +391,11 @@ async def place_order(
     cart.max_total_paise = None
     cart.version += 1
     cart.updated_at = now_utc
+    await session.execute(
+        update(ChatThread)
+        .where(ChatThread.user_id == user_id)
+        .values(pending_confirmation_id=None, pending_high_value=False, high_value_confirmed=False)
+    )
 
     await session.commit()
     return await _to_order_response(session, order, restaurant.name)
@@ -422,6 +453,7 @@ async def cancel_order(
             select(Order, Restaurant.name)
             .join(Restaurant, Restaurant.id == Order.restaurant_id)
             .where(and_(Order.id == ord_uuid, Order.user_id == user_id))
+            .with_for_update(of=Order)
             .limit(1)
         )
     ).first()
@@ -436,16 +468,64 @@ async def cancel_order(
         )
 
     now_utc = datetime.now(UTC)
+    note_text = (
+        sanitize_catalog_text(reason, 120) if reason and reason.strip() else "Cancelled by user"
+    )
     order.status = "CANCELLED"
     order.next_transition_at = None
     order.updated_at = now_utc
-    session.add(
-        OrderEvent(
-            order_id=order.id,
-            status="CANCELLED",
-            note=(reason.strip() if reason else "Cancelled by user"),
-            created_at=now_utc,
-        )
+    ev = OrderEvent(
+        order_id=order.id,
+        status="CANCELLED",
+        note=note_text,
+        created_at=now_utc,
+    )
+    session.add(ev)
+    await session.flush()
+
+    notify_json = json.dumps(
+        {
+            "orderId": str(order.id),
+            "userId": str(order.user_id),
+            "status": "CANCELLED",
+            "note": note_text,
+            "createdAt": ev.created_at.isoformat(),
+        }
+    )
+    await session.execute(
+        text("SELECT pg_notify(:channel, :payload)"),
+        {"channel": ORDER_EVENT_CHANNEL, "payload": notify_json},
     )
     await session.commit()
     return await _to_order_response(session, order, r_name)
+
+
+async def get_recent_order_preferences(
+    session: AsyncSession, *, user_id: uuid.UUID, limit: int = 5
+) -> list[str]:
+    """Summarize user's recent non-cancelled orders for G2 preference memory."""
+    rows = (
+        await session.execute(
+            select(Order, Restaurant.name)
+            .join(Restaurant, Restaurant.id == Order.restaurant_id)
+            .where(and_(Order.user_id == user_id, Order.status != "CANCELLED"))
+            .order_by(Order.created_at.desc())
+            .limit(limit)
+        )
+    ).all()
+    summaries: list[str] = []
+    for ord_row, rest_name in rows:
+        safe_rest = sanitize_catalog_text(rest_name, 80)
+        item_names: list[str] = []
+        for raw_item in ord_row.items_snapshot[:4]:
+            if isinstance(raw_item, dict):
+                raw_name = str(raw_item.get("name", ""))
+                qty = raw_item.get("quantity", 1)
+                if raw_name:
+                    item_names.append(f"{qty}x {sanitize_catalog_text(raw_name, 60)}")
+        if item_names:
+            summaries.append(
+                f"{safe_rest} ({ord_row.restaurant_id}): {', '.join(item_names)} "
+                f"— ₹{ord_row.total_paise // 100}"
+            )
+    return summaries
