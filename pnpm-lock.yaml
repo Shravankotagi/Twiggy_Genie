@@ -207,9 +207,33 @@ importers:
 
   evals:
     dependencies:
+      '@ai-sdk/google':
+        specifier: 4.0.148
+        version: 4.0.148(zod@4.6.7)
+      '@ai-sdk/mcp':
+        specifier: 2.0.121
+        version: 2.0.121(zod@4.6.7)
+      '@twiggy/config':
+        specifier: workspace:*
+        version: link:../packages/config
       '@twiggy/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
+      '@twiggy/db':
+        specifier: workspace:*
+        version: link:../packages/db
+      '@twiggy/domain':
+        specifier: workspace:*
+        version: link:../packages/domain
+      '@twiggy/server':
+        specifier: workspace:*
+        version: link:../apps/server
+      ai:
+        specifier: 7.1.18
+        version: 7.1.18(zod@4.6.7)
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1)
       zod:
         specifier: 4.6.7
         version: 4.6.7

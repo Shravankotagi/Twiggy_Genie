@@ -4,11 +4,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "echo \"Evals added in Phase 6\"",
-    "typecheck": "echo \"Evals added in Phase 6\""
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "eval": "tsx run.ts"
   },
   "dependencies": {
+    "@ai-sdk/google": "4.0.148",
+    "@ai-sdk/mcp": "2.0.121",
+    "@twiggy/config": "workspace:*",
     "@twiggy/contracts": "workspace:*",
+    "@twiggy/db": "workspace:*",
+    "@twiggy/domain": "workspace:*",
+    "@twiggy/server": "workspace:*",
+    "ai": "7.1.18",
+    "drizzle-orm": "0.45.4",
     "zod": "4.6.7"
   }
 }

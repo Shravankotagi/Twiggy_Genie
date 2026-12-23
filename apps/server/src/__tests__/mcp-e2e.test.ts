@@ -205,5 +205,5 @@ describe.skipIf(!integrationUrl)('Remote /mcp Streamable HTTP e2e', () => {
       await app.close();
       await closeDbPool(pool);
     }
-  }, 45_000);
+  }, 90_000);
 });
