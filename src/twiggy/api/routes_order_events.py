@@ -31,7 +31,7 @@ async def stream_order_events(
     pg_url = to_psycopg_url(runtime.database_url)
 
     async def event_stream() -> AsyncIterator[str]:
-        yield f"data: {json.dumps({'type': 'snapshot', 'order': initial.model_dump()})}\n\n"
+        yield f"event: snapshot\ndata: {json.dumps(initial.model_dump())}\n\n"
         if initial.status in ("DELIVERED", "CANCELLED"):
             return
 
@@ -49,7 +49,7 @@ async def stream_order_events(
                             continue
                         if data.get("orderId") != order_id:
                             continue
-                        yield f"data: {json.dumps({'type': 'update', 'event': data})}\n\n"
+                        yield f"event: order_status\ndata: {json.dumps(data)}\n\n"
                         if data.get("status") in ("DELIVERED", "CANCELLED"):
                             return
                 except TimeoutError:

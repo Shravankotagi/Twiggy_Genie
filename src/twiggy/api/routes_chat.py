@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 import httpx2
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twiggy.agent.confirmation_gate import ConfirmAction, ConfirmationGateState
@@ -15,7 +15,6 @@ from twiggy.agent.graph import GoogleGenaiCaller, ModelCaller, run_genie_turn
 from twiggy.api.deps import AppRuntime, get_db_session, get_runtime, require_auth
 from twiggy.config import mint_internal_mcp_token
 from twiggy.contracts.commerce import AppendChatTurnRequest, ToolTraceEntryDto
-from twiggy.contracts.health import CamelModel
 from twiggy.domain.auth import AuthContext
 from twiggy.domain.chat_service import append_chat_turn, create_chat_thread, get_chat_thread
 from twiggy.domain.errors import DomainError
@@ -24,7 +23,13 @@ from twiggy.domain.profile_service import get_profile
 router = APIRouter(prefix="/api", tags=["genie-chat"])
 
 
-class ChatRequestPayload(CamelModel):
+class ChatRequestPayload(BaseModel):
+    """Permissive chat request schema accepting @ai-sdk/react transport metadata (id, trigger)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str | None = None
+    trigger: str | None = None
     threadId: str | None = None
     messages: list[dict[str, object]] = Field(min_length=1, max_length=60)
     confirmAction: ConfirmAction | None = None

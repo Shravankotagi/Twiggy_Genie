@@ -154,18 +154,20 @@ async def test_langgraph_chat_gate_streams_ui_chunks_and_blocks_before_yes() -> 
             assert su.status_code == 201
             csrf = su.json()["csrfToken"]
 
-            # Turn 1: add_to_cart + preview_order; place_order MUST NOT be in tool_declarations
+            # Turn 1: include @ai-sdk/react useChat metadata (id, trigger); place_order hidden
             t1 = await client.post(
                 "/api/chat",
                 headers={"x-csrf-token": csrf},
                 json={
+                    "id": "usechat-req-1",
+                    "trigger": "submit-message",
                     "messages": [
                         {
                             "id": "u1",
                             "role": "user",
                             "parts": [{"type": "text", "text": "order lunch"}],
                         }
-                    ]
+                    ],
                 },
             )
             assert t1.status_code == 200
