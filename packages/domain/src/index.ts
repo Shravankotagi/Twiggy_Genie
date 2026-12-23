@@ -32,6 +32,12 @@ export {
   type DomainRuntimeConfig,
 } from './catalog-service.js';
 export {
+  appendChatTurn,
+  createChatThread,
+  getChatThreadWithMessages,
+  listChatThreads,
+} from './chat-service.js';
+export {
   findAllergenConflicts,
   isDishAllowedForDiet,
   mergeAllergens,
