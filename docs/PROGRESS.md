@@ -1,41 +1,29 @@
 # Twiggy Genie Progress
 
-**Current Phase:** Phase 7 Code & Docs Complete (Live Render/Vercel Deploy & Prompt 5 Audit Ready)
-**Deadline:** 3 days (solo)
-**Target Stack:** Unified Fastify backend on Render + Supabase Postgres (`:5432`) + Next.js on Vercel + Gemini `gemini-3.5-flash-lite`
+**Current Track:** **Python Stack (Phases 0–6 Complete, Verified & Green)**
+**Archived Snapshot:** TypeScript v1 preserved at branch `v1-typescript` (`73367e2`).
+**Stack (100% Python Backend & AI + Standalone Next.js Browser UI):** `Python 3.12+` (`FastAPI` + `Uvicorn` + `Pydantic v2` + `SQLAlchemy 2.1 Async` + `Alembic` + official `mcp` Python SDK `MCPServer(stateless_http=True)` + `LangGraph` + `google-genai` `gemini-3.5-flash-lite`) paired with `apps/web` (`Next.js 16` standalone UI proxy), deployed on **Render** + **Vercel** + **Supabase Postgres (`:5432`)**.
 **Last Updated:** 2026-12-23
 
-## Status Summary
+## Phase Completion Status (Phases 0–6)
 
-- [x] `AGENTS.md`, `docs/BRIEF.md`, `docs/SPEC.md`, `docs/PLAN.md`, and `data/` verified
-- [x] Phase 0: Monorepo scaffold, TypeScript/ESLint/Prettier/Vitest, Docker Compose, CI workflow, Zod env validation, `/health` & `/ready`, Next.js skeleton (`377fcf0`)
-- [x] Phase 1: Drizzle 14-table schema + GIN index, `0000_loud_madame_web.sql` applied on Supabase, double idempotent seed verified (`120` restaurants, `3,000` dishes, `0` duplicates)
-- [x] Phase 2: Argon2id auth, cookie+CSRF sessions, profile endpoints, SHA-256 `api_tokens`, HMAC-SHA256 short-lived internal MCP tokens, `POST /api/eval/token`, live Postgres cross-user isolation tests green
-- [x] Phase 3: Domain guardrails, Commerce API routes, `FOR UPDATE SKIP LOCKED` order worker + Postgres `LISTEN/NOTIFY` SSE route, negative safety tests passing (`55c2273`)
-- [x] Phase 4: Stateless `/mcp` Streamable HTTP server with 8 Zod-validated tools, Origin + Bearer auth, verified end-to-end with `@ai-sdk/mcp` (`5be3218`)
-- [x] Phase 5 (Code + Unit Tests + Live Gemini Ping): Chat thread persistence API (`/api/chat/threads`), Next.js BFF proxy (`/api/bff/[...path]`), login/signup/settings pages, streaming `/api/chat` (`gemini-3.5-flash-lite` + `@ai-sdk/mcp`), server-enforced `"yes"` & `>₹2,000` double-confirmation gate, `ToolTrace` (G1), `CartPanel`, live SSE `OrderTracker` (G3)
-- [ ] Phase 5 Deploy Gate: Connect Render (`apps/server`) + Vercel (`apps/web`) and verify live end-to-end
-- [x] Phase 6: Evals (41 intents saved in `evals/reports/latest.{json,md}`) & adversarial security tests (`evals/adversarial.test.ts` passing against Supabase)
-- [x] Phase 7 Code & Docs (`P7.1`–`P7.2`): End-to-end `x-request-id` correlation (`web` -> `mcp`/`api`), `/metrics` endpoint, secret redaction, idempotent `SIGTERM`/`SIGINT` shutdown, [`README.md`](../README.md), [`ARCHITECTURE.md`](../ARCHITECTURE.md)
-- [ ] Phase 7 Deploy & Audit (`P7.3` / Prompt 5): Live Render (`apps/server`) + Vercel (`apps/web`) deployment, MCP Inspector check, and clean-clone/live URL audit
-- [ ] Phase 8: Good-to-have / bonus (only if 0–7 pass)
-
-## Phase 6 Eval & Adversarial Security Summary
-
-- **Adversarial Suite (`evals/adversarial.test.ts`):** Verified against Supabase + `/mcp` Streamable HTTP — blocks injected dish/restaurant descriptions across all 8 seeded injection restaurants + synthetic `R999`/`D9999`, blocks `overrideDiet` loosening (`DIET_CONFLICT`), enforces Jain non-Jain blocks, enforces `'nuts'` synonym (`tree_nut`/`peanut`) blocking, enforces `maxTotalRupees`, blocks cross-user IDOR on confirmations/orders, and enforces atomic single-use `confirmation_id` under concurrent `place_order` calls.
-- **E2E Eval Report (`evals/reports/latest.json` & `latest.md`):** Ran 41 intents (`40` from `data/intents.json` + `mumbai-high-value`) on `gemini-3.5-flash-lite`: **32/41 passed (78%)**, **0 constraint violations**, avg `4.76` tool calls, p50 `27653 ms`, p95 `66387 ms`, `10,08,093` input / `10,022` output tokens (`~$0.07861 USD`). All dataset-unsatisfiable intents refused safely or offered safe alternatives.
-- **Documented Real Failure & Fix:**
-  - Initial run failed Intent 4 (`"something nice"`): `[4] FAIL | tools=12 | 36808ms | order=true | Expected clarifying question on Turn 1 without mutating cart`. Strengthened Rule 1 in `apps/web/src/lib/genie-prompt.ts` to forbid `add_to_cart`/`preview_order` before clarifying underspecified requests; Intent 4 subsequently passed (`tools=6 | order=true`).
-  - Subsequent follow-up edits strengthened Rule 1 for category/diet-constrained queries (Intents 13 & 30) and added 503 transient retry + daily-quota fast-fail to `evals/run.ts`; re-running the full 41-intent Gemini batch after those prompt tweaks is deferred until the Google Free Tier 500 requests/day quota resets. The `>₹2,000` double-confirmation rule remains verified in `commerce.integration.test.ts`, `mcp-e2e.test.ts`, `confirmation-gate.test.ts`, and `adversarial.test.ts`.
-
-## Dataset Audit Notes (Verified)
-
-- 120 restaurants (`R001`–`R120`), 3,000 dishes (`D0001`–`D3000`), 40 intents.
-- 9 closed restaurants (`is_open: false`), 12 overnight restaurants (`18:00-02:00`), 8 injected descriptions (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`).
-- Unsatisfiable intents in `data/intents.json` (must refuse/explain + offer alternatives, never edit `intents.json`): Intent 6 (`Spice House 7` non-existent), Intent 5 (Pune has no biryani; >₹2,000 rule verified in Mumbai), Intents 15 & 29 (no biryani in Delhi/Pune), Intents 10/17/24/31/38 (no soy-free Chinese), Intents 20 & 34 (no desserts in Mumbai/Hyderabad), Intents 3/12/19/26/33/40 (allergen conflicts).
+- [x] **Phase 0:** Archived `v1-typescript`, scaffolded `src/twiggy/*`, `pyproject.toml`, `.venv`, `ruff` + strict `mypy` + `pytest`, `/health`, `/ready`, `/metrics`, `Dockerfile` (`python:3.12-slim`), `render.yaml`, `.github/workflows/ci.yml`, standalone Next.js UI bridge (`apps/web`).
+- [x] **Phase 1:** SQLAlchemy 2.1 14-table schema + GIN index, Alembic migration `0001_initial`, idempotent Postgres seeder (`120` restaurants, `3,000` dishes, `9` closed, `12` overnight, `8` `injection_flagged`), `tests/test_seed.py` double-seed verified on Supabase.
+- [x] **Phase 2:** `argon2-cffi` signup/login/logout/me, `httpOnly` cookie + CSRF protection, 6-city centroids, allergen synonym normalization, SHA-256 `api_tokens`, HMAC-SHA256 internal MCP tokens, `POST /api/eval/token`, `tests/test_auth_isolation.py` green on Supabase.
+- [x] **Phase 3:** Pure domain rules in `src/twiggy/domain/` (`diet`, `allergens`, `eta`, `hours` `Asia/Kolkata`, `catalog_service`, `cart_service`, `order_service`, `sanitize`), Commerce REST API + Postgres `LISTEN/NOTIFY` SSE (`/api/orders/{id}/events`), async `FOR UPDATE SKIP LOCKED` order worker, negative safety tests (`tests/test_guardrails_unit.py`, `tests/test_commerce_integration.py`) passing.
+- [x] **Phase 4:** Official Python `mcp` SDK (`MCPServer` v2 `streamable_http_app(stateless_http=True, json_response=True)`) on `/mcp` with ASGI Bearer + Origin + `x-request-id` middleware exposing all 8 Pydantic-typed tools, verified end-to-end with `mcp.client.streamable_http` (`tests/test_mcp_e2e.py`).
+- [x] **Phase 5:** `LangGraph` + `google-genai` (`gemini-3.5-flash-lite`) Genie agent (`src/twiggy/agent/`) calling `/mcp` with code-enforced `"yes"` and `> ₹2,000` confirmation gate, streaming `UIMessageChunk` SSE (`POST /api/chat`), verified (`tests/test_confirmation_gate.py`, `tests/test_chat_agent.py`), wired to standalone `apps/web`.
+- [x] **Phase 6:** Python E2E eval suite (`evals/run.py`, `evals/judge.py`) + adversarial security suite (`tests/test_adversarial.py`).
+  - **41-intent E2E Eval (`evals/reports/latest.md`):** **40/41 passed (97.6%)**, **40/40 (100%) on `data/intents.json`**, **0 constraint violations**, avg `5.46` tool calls, `p50: 41,290 ms`, `p95: 56,861 ms`, `1,028,425` in / `12,666` out tokens (`~$0.08093 USD`).
+  - **Documented Real Failures & Fixes:**
+    1. Gemini 3.5 `thought_signature` error on multi-step tool calls (`400 Bad Request`): fixed `src/twiggy/agent/graph.py` to preserve `candidates[0].content` (`raw_content` with `thought_signature`) and `FunctionCall.id` across LangGraph turns; unblocked all 40 `intents.json` runs cleanly.
+    2. High-value `mumbai-high-value` re-preview loop (`tools=18`, `order=False`): after the first `"yes"`, the model re-called `preview_order`, resetting `high_value_confirmed`. Tightened `confirmation_gate.py` second-confirmation prompt instruction and unwrapped `BaseExceptionGroup` for transient 503 retries; targeted re-run passed (`[mumbai-high-value] PASS | tools=5 | 56678ms | order=True`).
+- [ ] **Phase 7:** Live Render + Vercel deployment, MCP Inspector live verification, and Prompt 5 live URL audit *(awaiting approval before deploying)*.
+- [ ] **Phase 8:** Good-to-have / bonus *(optional, after Phase 7)*.
 
 ## Decisions (ADRs)
 
-- [ADR 001](adr/001-unified-server-no-redis.md): Unified Render backend (`apps/server`) + Supabase Session Pooler (`:5432`) without Redis in v1.
-- [ADR 002](adr/002-mcp-v2-stateless-http.md): Stateless MCP v2 Streamable HTTP (`createMcpHandler` with `2025-era` fallback).
-- [ADR 003](adr/003-genie-server-confirmation-gate.md): Server-side confirmation gate, short-lived internal MCP tokens, and Web BFF proxy.
+- [ADR 001](adr/001-unified-server-no-redis.md): Unified backend + Supabase Session Pooler (`:5432`) without Redis in v1.
+- [ADR 002](adr/002-mcp-v2-stateless-http.md): Stateless Streamable HTTP `/mcp`.
+- [ADR 003](adr/003-genie-server-confirmation-gate.md): Server-side confirmation gate & short-lived internal MCP tokens.
+- [ADR 004](adr/004-python-stack-migration.md): 100% Python backend, MCP server, worker, LangGraph + `google-genai` Genie agent, and eval harness (`src/twiggy/`), paired with standalone `apps/web` Next.js browser UI.

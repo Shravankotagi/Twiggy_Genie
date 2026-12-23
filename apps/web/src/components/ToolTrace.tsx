@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { ToolTraceEntryDto } from '@twiggy/contracts';
+import type { ToolTraceEntryDto } from '@/lib/contracts';
 
 interface ToolTraceProps {
   entries: ToolTraceEntryDto[];

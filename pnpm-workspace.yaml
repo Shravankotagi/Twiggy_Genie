@@ -1,9 +1,0 @@
-packages:
-  - 'apps/*'
-  - 'packages/*'
-  - 'evals'
-
-allowBuilds:
-  esbuild: true
-  '@tailwindcss/oxide': true
-  unrs-resolver: true

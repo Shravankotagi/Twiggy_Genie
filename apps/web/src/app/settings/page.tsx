@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type SubmitEvent } from 'react';
-import type { ProfileResponse, TokenMetadata } from '@twiggy/contracts';
+import type { ProfileResponse, TokenMetadata } from '@/lib/contracts';
 import { readApiError } from '@/lib/client-api';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'] as const;

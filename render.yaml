@@ -19,5 +19,9 @@ services:
         generateValue: true
       - key: WEB_ORIGIN
         sync: false
+      - key: GOOGLE_GENERATIVE_AI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
       - key: ENFORCE_OPEN_HOURS
         value: 'false'

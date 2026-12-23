@@ -1,6 +1,6 @@
 'use client';
 
-import type { CartView } from '@twiggy/contracts';
+import type { CartView } from '@/lib/contracts';
 import { formatRupees } from '@/lib/client-api';
 
 interface CartPanelProps {

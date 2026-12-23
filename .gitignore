@@ -1,12 +1,26 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Web / Node (apps/web)
 node_modules
-dist
 .next
 out
 coverage
+*.tsbuildinfo
+
+# Env & Reports
 .env
 .env.local
 .env.*.local
-*.tsbuildinfo
 .DS_Store
 Thumbs.db
 evals/reports/*.json
