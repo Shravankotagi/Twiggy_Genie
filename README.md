@@ -102,7 +102,18 @@ Returns `{"token": "twg_live_..."}`. Registered users can also create/revoke per
 
 ---
 
+## Live Deployment URLs
+
+- **Genie Web App (Vercel / Next.js UI):** https://twiggy-genie-sigma-three.vercel.app
+- **Commerce API & Remote `/mcp` Server (Render / Python FastAPI):** https://twiggy-genie-ziw0.onrender.com
+  - Health: `GET https://twiggy-genie-ziw0.onrender.com/health`
+  - Readiness: `GET https://twiggy-genie-ziw0.onrender.com/ready`
+  - MCP Endpoint: `https://twiggy-genie-ziw0.onrender.com/mcp`
+  - Eval Token Contract: `POST https://twiggy-genie-ziw0.onrender.com/api/eval/token`
+
+---
+
 ## v1 Assumptions & Deployment Notes
 - **Pricing:** `total_paise == subtotal_paise` in v1 (zero tax or delivery fees).
 - **Restaurant Hours:** `is_open` always blocks closed restaurants; `Asia/Kolkata` clock checks (`18:00-02:00`) are toggled via `ENFORCE_OPEN_HOURS=false` by default for time-independent tests.
-- **Hosting:** Unified Python server (`Dockerfile` + `render.yaml`) on **Render**, **Supabase Postgres** (`:5432`), and standalone `apps/web` UI on **Vercel**.
+- **Hosting:** Unified Python server (`Dockerfile` + `render.yaml`) on **Render**, **Supabase Postgres** Session Pooler (`:5432` for IPv4 + `LISTEN/NOTIFY`), and standalone `apps/web` UI on **Vercel**.

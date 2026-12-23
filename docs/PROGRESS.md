@@ -1,6 +1,6 @@
 # Twiggy Genie Progress
 
-**Current Track:** **Python Stack (Phases 0–6 Complete, Verified & Green)**
+**Current Track:** **Python Stack (Phases 0–7 Complete — Live on Render + Vercel & Prompt 5 Audited)**
 **Archived Snapshot:** TypeScript v1 preserved at branch `v1-typescript` (`73367e2`).
 **Stack (100% Python Backend & AI + Standalone Next.js Browser UI):** `Python 3.12+` (`FastAPI` + `Uvicorn` + `Pydantic v2` + `SQLAlchemy 2.1 Async` + `Alembic` + official `mcp` Python SDK `MCPServer(stateless_http=True)` + `LangGraph` + `google-genai` `gemini-3.5-flash-lite`) paired with `apps/web` (`Next.js 16` standalone UI proxy), deployed on **Render** + **Vercel** + **Supabase Postgres (`:5432`)**.
 **Last Updated:** 2026-12-23
@@ -18,7 +18,7 @@
   - **Documented Real Failures & Fixes:**
     1. Gemini 3.5 `thought_signature` error on multi-step tool calls (`400 Bad Request`): fixed `src/twiggy/agent/graph.py` to preserve `candidates[0].content` (`raw_content` with `thought_signature`) and `FunctionCall.id` across LangGraph turns; unblocked all 40 `intents.json` runs cleanly.
     2. High-value `mumbai-high-value` re-preview loop (`tools=18`, `order=False`): after the first `"yes"`, the model re-called `preview_order`, resetting `high_value_confirmed`. Tightened `confirmation_gate.py` second-confirmation prompt instruction and unwrapped `BaseExceptionGroup` for transient 503 retries; targeted re-run passed (`[mumbai-high-value] PASS | tools=5 | 56678ms | order=True`).
-- [ ] **Phase 7:** Live Render + Vercel deployment, MCP Inspector live verification, and Prompt 5 live URL audit *(awaiting approval before deploying)*.
+- [x] **Phase 7:** Deployed unified Python server on Render (`https://twiggy-genie-ziw0.onrender.com`) + Next.js UI on Vercel (`https://twiggy-genie-sigma-three.vercel.app`) backed by Supabase Session Pooler (`:5432`); verified `/health`, `/ready`, `POST /api/eval/token`, all 8 `/mcp` tools over Streamable HTTP, closed/injection/replay/`>₹2,000` rules, and live browser UI signup -> Genie chat -> tool trace -> confirm button -> `ACCEPTED` live Order Tracker.
 - [ ] **Phase 8:** Good-to-have / bonus *(optional, after Phase 7)*.
 
 ## Decisions (ADRs)
