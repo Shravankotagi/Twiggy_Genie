@@ -84,6 +84,16 @@ export function registerMcpHttp(app: FastifyInstance, opts: RegisterMcpOptions):
     };
 
     const parsedBody = req.method === 'POST' ? req.body : undefined;
+    req.log.info(
+      {
+        requestId: req.id,
+        userId: verified.auth.userId,
+        authType: verified.auth.authType,
+        method: req.method,
+      },
+      'Handling authenticated MCP request',
+    );
+    reply.raw.setHeader('x-request-id', req.id);
     reply.hijack();
     await nodeHandler(nodeReq, reply.raw, parsedBody);
   });

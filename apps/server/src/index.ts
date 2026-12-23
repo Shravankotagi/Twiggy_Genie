@@ -30,11 +30,23 @@ async function main(): Promise<void> {
     },
   });
 
+  let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
-    app.log.info({ signal }, 'Shutting down server');
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    app.log.info({ signal }, 'Shutting down server gracefully');
+    const forceTimer = setTimeout(() => {
+      app.log.error('Graceful shutdown timed out; forcing exit');
+      process.exit(1);
+    }, 10_000);
+    forceTimer.unref();
+
     worker.stop();
     await app.close();
     await closeDbPool(pool);
+    clearTimeout(forceTimer);
     process.exit(0);
   };
 

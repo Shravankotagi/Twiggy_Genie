@@ -20,6 +20,12 @@ export interface ServerDeps {
 
 /** Build the unified Fastify server mounting health checks, /api, and /mcp. */
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
+  const startedAt = Date.now();
+  const counters = {
+    requests: 0,
+    status5xx: 0,
+  };
+
   const app = Fastify({
     logger: {
       level: deps.logLevel ?? 'info',
@@ -27,7 +33,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         paths: [
           'req.headers.authorization',
           'req.headers.cookie',
+          'req.headers["x-csrf-token"]',
           '*.token',
+          '*.tokenHash',
+          '*.csrfSecret',
+          '*.secret',
           '*.password',
           '*.passwordHash',
         ],
@@ -37,6 +47,19 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     requestIdHeader: 'x-request-id',
   });
 
+  app.addHook('onRequest', (_req, _reply, done) => {
+    counters.requests += 1;
+    done();
+  });
+
+  app.addHook('onSend', (req, reply, payload, done) => {
+    reply.header('x-request-id', req.id);
+    if (reply.statusCode >= 500) {
+      counters.status5xx += 1;
+    }
+    done(null, payload);
+  });
+
   app.get('/health', () => {
     return healthResponseSchema.parse({
       status: 'ok',
@@ -44,6 +67,14 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       timestamp: new Date().toISOString(),
     });
   });
+
+  app.get('/metrics', () => ({
+    service: 'twiggy-server',
+    uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+    requests: counters.requests,
+    status5xx: counters.status5xx,
+    timestamp: new Date().toISOString(),
+  }));
 
   app.get('/ready', async (_req, reply) => {
     const dbUp = await deps.checkDbReady();

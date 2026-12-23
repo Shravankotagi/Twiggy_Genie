@@ -33,8 +33,12 @@ export async function registerApiRoutes(
     allowedHeaders: ['Content-Type', 'Authorization', 'x-csrf-token', 'x-request-id'],
   });
 
-  app.setErrorHandler((err, _req, reply) => {
+  app.setErrorHandler((err, req, reply) => {
     if (err instanceof DomainError) {
+      req.log.warn(
+        { requestId: req.id, code: err.code, httpStatus: err.httpStatus },
+        'Domain guardrail rejection',
+      );
       return reply.status(err.httpStatus).send({
         error: {
           code: err.code,
@@ -52,7 +56,7 @@ export async function registerApiRoutes(
         },
       });
     }
-    app.log.error({ err }, 'Unhandled API error');
+    req.log.error({ err, requestId: req.id }, 'Unhandled API error');
     return reply.status(500).send({
       error: {
         code: 'INTERNAL_ERROR',

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import { SESSION_COOKIE_NAME, fetchBackend, getSessionCookie } from '@/lib/backend';
 
@@ -33,6 +34,7 @@ async function handleProxy(
   }
 
   const targetPath = `/api/${path.join('/')}${req.nextUrl.search}`;
+  const requestId = req.headers.get('x-request-id') ?? randomUUID();
   const sessionToken = await getSessionCookie();
   const csrfToken = req.headers.get('x-csrf-token');
   const method = req.method.toUpperCase();
@@ -58,6 +60,7 @@ async function handleProxy(
     body: bodyText && bodyText.length > 0 ? bodyText : undefined,
     sessionToken,
     csrfToken,
+    requestId,
   });
 
   const upstreamContentType = upstream.headers.get('content-type') ?? '';
@@ -68,6 +71,7 @@ async function handleProxy(
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
+        'x-request-id': upstream.headers.get('x-request-id') ?? requestId,
       },
     });
   }
@@ -77,6 +81,7 @@ async function handleProxy(
     status: upstream.status,
     headers: {
       'Content-Type': upstreamContentType || 'application/json',
+      'x-request-id': upstream.headers.get('x-request-id') ?? requestId,
     },
   });
 
