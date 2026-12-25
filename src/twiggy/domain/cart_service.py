@@ -23,14 +23,17 @@ from twiggy.domain.sanitize import sanitize_catalog_text
 async def _ensure_cart(
     session: AsyncSession, user_id: uuid.UUID, *, lock_for_update: bool = False
 ) -> Cart:
+    stmt = select(Cart).where(Cart.user_id == user_id)
+    if lock_for_update:
+        stmt = stmt.with_for_update()
+    cart = await session.scalar(stmt)
+    if cart is not None:
+        return cart
     await session.execute(
         pg_insert(Cart)
         .values(user_id=user_id, version=1, override_allergens=[])
         .on_conflict_do_nothing(index_elements=[Cart.user_id])
     )
-    stmt = select(Cart).where(Cart.user_id == user_id)
-    if lock_for_update:
-        stmt = stmt.with_for_update()
     cart = await session.scalar(stmt)
     assert cart is not None
     return cart
@@ -39,7 +42,12 @@ async def _ensure_cart(
 async def _invalidate_pending_confirmations(session: AsyncSession, user_id: uuid.UUID) -> None:
     await session.execute(
         update(ChatThread)
-        .where(ChatThread.user_id == user_id)
+        .where(
+            and_(
+                ChatThread.user_id == user_id,
+                ChatThread.pending_confirmation_id.is_not(None),
+            )
+        )
         .values(pending_confirmation_id=None, pending_high_value=False, high_value_confirmed=False)
     )
 
@@ -55,51 +63,30 @@ def _merge_allergens(
     return merged
 
 
-async def _build_cart_view(
-    session: AsyncSession,
+def _assemble_cart_view(
     *,
     cart: Cart,
     profile: Profile,
+    effective_diet: DietType,
+    effective_allergens: list[CanonicalAllergen],
+    item_rows: list[tuple[int, Dish]],
+    rest_name: str | None,
+    rest_lat: float | None,
+    rest_lng: float | None,
     config: DomainRuntimeConfig,
 ) -> CartView:
-    effective_diet = tighten_diet(
-        cast(DietType, profile.diet), cast(DietType | None, cart.override_diet)
-    )
-    effective_allergens = _merge_allergens(profile.allergens, cart.override_allergens, [])
-
-    rows = (
-        await session.execute(
-            select(CartItem, Dish)
-            .join(Dish, Dish.id == CartItem.dish_id)
-            .where(CartItem.cart_id == cart.id)
-        )
-    ).all()
-
-    rest_row = None
-    if cart.restaurant_id is not None:
-        rest_row = (
-            await session.execute(
-                select(
-                    Restaurant.id,
-                    Restaurant.name,
-                    Restaurant.lat,
-                    Restaurant.lng,
-                ).where(Restaurant.id == cart.restaurant_id)
-            )
-        ).first()
-
     items: list[CartItemView] = []
     total_paise = 0
     max_prep = 0
-    for ci, d in rows:
-        line_total = d.price_paise * ci.quantity
+    for qty, d in item_rows:
+        line_total = d.price_paise * qty
         total_paise += line_total
         max_prep = max(max_prep, d.prep_minutes)
         items.append(
             CartItemView(
                 dishId=d.id,
                 name=sanitize_catalog_text(d.name, 120),
-                quantity=ci.quantity,
+                quantity=qty,
                 unitPricePaise=d.price_paise,
                 lineTotalPaise=line_total,
                 prepMinutes=d.prep_minutes,
@@ -108,13 +95,13 @@ async def _build_cart_view(
         )
 
     eta_minutes: int | None = None
-    if items and rest_row is not None:
+    if items and rest_lat is not None and rest_lng is not None:
         eta_minutes = calculate_eta_minutes(
             prep_minutes=max_prep,
             user_lat=profile.lat,
             user_lng=profile.lng,
-            restaurant_lat=rest_row.lat,
-            restaurant_lng=rest_row.lng,
+            restaurant_lat=rest_lat,
+            restaurant_lng=rest_lng,
             road_factor=config.eta_road_factor,
             speed_kmh=config.eta_speed_kmh,
         )
@@ -131,7 +118,7 @@ async def _build_cart_view(
     return CartView(
         cartId=str(cart.id),
         restaurantId=cart.restaurant_id,
-        restaurantName=sanitize_catalog_text(rest_row.name, 120) if rest_row else None,
+        restaurantName=sanitize_catalog_text(rest_name, 120) if rest_name else None,
         version=cart.version,
         items=items,
         totalPaise=total_paise,
@@ -140,6 +127,63 @@ async def _build_cart_view(
         effectiveAllergens=effective_allergens,
         maxTotalPaise=cart.max_total_paise,
         warnings=warnings,
+    )
+
+
+async def _build_cart_view(
+    session: AsyncSession,
+    *,
+    cart: Cart,
+    profile: Profile,
+    config: DomainRuntimeConfig,
+) -> CartView:
+    effective_diet = tighten_diet(
+        cast(DietType, profile.diet), cast(DietType | None, cart.override_diet)
+    )
+    effective_allergens = _merge_allergens(profile.allergens, cart.override_allergens, [])
+
+    if cart.restaurant_id is None:
+        return _assemble_cart_view(
+            cart=cart,
+            profile=profile,
+            effective_diet=effective_diet,
+            effective_allergens=effective_allergens,
+            item_rows=[],
+            rest_name=None,
+            rest_lat=None,
+            rest_lng=None,
+            config=config,
+        )
+
+    rows = (
+        await session.execute(
+            select(CartItem.quantity, Dish)
+            .join(Dish, Dish.id == CartItem.dish_id)
+            .where(CartItem.cart_id == cart.id)
+        )
+    ).all()
+
+    rest_row = (
+        await session.execute(
+            select(
+                Restaurant.id,
+                Restaurant.name,
+                Restaurant.lat,
+                Restaurant.lng,
+            ).where(Restaurant.id == cart.restaurant_id)
+        )
+    ).first()
+
+    return _assemble_cart_view(
+        cart=cart,
+        profile=profile,
+        effective_diet=effective_diet,
+        effective_allergens=effective_allergens,
+        item_rows=[(qty, d) for qty, d in rows],
+        rest_name=rest_row.name if rest_row else None,
+        rest_lat=rest_row.lat if rest_row else None,
+        rest_lng=rest_row.lng if rest_row else None,
+        config=config,
     )
 
 
@@ -170,35 +214,43 @@ async def add_to_cart(
     if profile is None:
         raise DomainError("NOT_FOUND", "User profile not found", 404)
 
-    dish = await session.scalar(select(Dish).where(Dish.id == params.dishId))
-    if dish is None:
-        raise DomainError("NOT_FOUND", f"Dish {params.dishId} not found", 404)
-
-    rest_row = (
+    dish_rest = (
         await session.execute(
             select(
-                Restaurant.id,
-                Restaurant.name,
-                Restaurant.city,
-                Restaurant.is_open,
-                Restaurant.open_hours,
-            ).where(Restaurant.id == dish.restaurant_id)
+                Dish,
+                Restaurant.id.label("rest_id"),
+                Restaurant.name.label("rest_name"),
+                Restaurant.city.label("rest_city"),
+                Restaurant.is_open.label("rest_is_open"),
+                Restaurant.open_hours.label("rest_open_hours"),
+                Restaurant.lat.label("rest_lat"),
+                Restaurant.lng.label("rest_lng"),
+            )
+            .join(Restaurant, Restaurant.id == Dish.restaurant_id)
+            .where(Dish.id == params.dishId)
         )
     ).first()
-    if rest_row is None:
-        raise DomainError("NOT_FOUND", "Restaurant not found", 404)
+    if dish_rest is None:
+        raise DomainError("NOT_FOUND", f"Dish {params.dishId} not found", 404)
 
+    dish = dish_rest[0]
     now_utc = config.fixed_now_utc or datetime.now(UTC)
     cart = await _ensure_cart(session, user_id, lock_for_update=True)
+
+    existing_rows = (
+        await session.execute(
+            select(CartItem, Dish)
+            .join(Dish, Dish.id == CartItem.dish_id)
+            .where(CartItem.cart_id == cart.id)
+        )
+    ).all()
 
     if params.quantity == 0:
         await session.execute(
             delete(CartItem).where(and_(CartItem.cart_id == cart.id, CartItem.dish_id == dish.id))
         )
-        remaining = (
-            await session.scalars(select(CartItem.id).where(CartItem.cart_id == cart.id))
-        ).all()
-        if not remaining:
+        kept_rows = [(ci.quantity, d) for ci, d in existing_rows if d.id != dish.id]
+        if not kept_rows:
             cart.restaurant_id = None
             cart.override_diet = None
             cart.override_allergens = []
@@ -207,24 +259,40 @@ async def add_to_cart(
         cart.updated_at = now_utc
         await _invalidate_pending_confirmations(session, user_id)
         await session.commit()
-        return await _build_cart_view(session, cart=cart, profile=profile, config=config)
+        if kept_rows and cart.restaurant_id != dish_rest.rest_id:
+            return await _build_cart_view(session, cart=cart, profile=profile, config=config)
+        eff_diet = tighten_diet(
+            cast(DietType, profile.diet), cast(DietType | None, cart.override_diet)
+        )
+        eff_allergens = _merge_allergens(profile.allergens, cart.override_allergens, [])
+        return _assemble_cart_view(
+            cart=cart,
+            profile=profile,
+            effective_diet=eff_diet,
+            effective_allergens=eff_allergens,
+            item_rows=kept_rows,
+            rest_name=dish_rest.rest_name if kept_rows else None,
+            rest_lat=dish_rest.rest_lat if kept_rows else None,
+            rest_lng=dish_rest.rest_lng if kept_rows else None,
+            config=config,
+        )
 
     if not is_restaurant_open_now(
-        is_open=rest_row.is_open,
-        open_hours=rest_row.open_hours,
+        is_open=dish_rest.rest_is_open,
+        open_hours=dish_rest.rest_open_hours,
         enforce_open_hours=config.enforce_open_hours,
         now_utc=now_utc,
     ):
         raise DomainError(
             "RESTAURANT_CLOSED",
-            f"{sanitize_catalog_text(rest_row.name, 80)} is currently closed",
+            f"{sanitize_catalog_text(dish_rest.rest_name, 80)} is currently closed",
             409,
         )
 
-    if rest_row.city.lower() != profile.city.lower():
+    if dish_rest.rest_city.lower() != profile.city.lower():
         raise DomainError(
             "CONFLICT",
-            f"{sanitize_catalog_text(rest_row.name, 80)} is in {rest_row.city} "
+            f"{sanitize_catalog_text(dish_rest.rest_name, 80)} is in {dish_rest.rest_city} "
             f"and cannot deliver to your profile city {profile.city}",
             409,
         )
@@ -258,48 +326,43 @@ async def add_to_cart(
             details={"conflicts": conflicts},
         )
 
-    if cart.restaurant_id is not None and cart.restaurant_id != rest_row.id:
-        existing_items = (
-            await session.scalars(select(CartItem.id).where(CartItem.cart_id == cart.id))
-        ).all()
-        if existing_items:
-            raise DomainError(
-                "MIXED_RESTAURANT_CART",
-                "Cart already contains items from another restaurant. Clear cart first.",
-                409,
-            )
+    if cart.restaurant_id is not None and cart.restaurant_id != dish_rest.rest_id and existing_rows:
+        raise DomainError(
+            "MIXED_RESTAURANT_CART",
+            "Cart already contains items from another restaurant. Clear cart first.",
+            409,
+        )
 
     new_cap_paise = cart.max_total_paise
     if params.maxTotalRupees is not None:
         req_cap = int(round(params.maxTotalRupees * 100))
         new_cap_paise = min(new_cap_paise, req_cap) if new_cap_paise is not None else req_cap
 
-    existing_ci = await session.scalar(
-        select(CartItem).where(and_(CartItem.cart_id == cart.id, CartItem.dish_id == dish.id))
-    )
-    if existing_ci is not None:
-        existing_ci.quantity = params.quantity
-    else:
-        session.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=params.quantity))
-    await session.flush()
+    existing_ci: CartItem | None = None
+    updated_item_rows: list[tuple[int, Dish]] = []
+    for ci, d in existing_rows:
+        if d.id == dish.id:
+            existing_ci = ci
+            updated_item_rows.append((params.quantity, d))
+        else:
+            updated_item_rows.append((ci.quantity, d))
+    if existing_ci is None:
+        updated_item_rows.append((params.quantity, dish))
 
-    projected_rows = (
-        await session.execute(
-            select(CartItem.quantity, Dish.price_paise)
-            .join(Dish, Dish.id == CartItem.dish_id)
-            .where(CartItem.cart_id == cart.id)
-        )
-    ).all()
-    projected_total = sum(qty * price for qty, price in projected_rows)
+    projected_total = sum(qty * d.price_paise for qty, d in updated_item_rows)
     if new_cap_paise is not None and projected_total > new_cap_paise:
-        await session.rollback()
         raise DomainError(
             "BUDGET_EXCEEDED",
             f"Cart total ₹{projected_total // 100} exceeds cap ₹{new_cap_paise // 100}",
             409,
         )
 
-    cart.restaurant_id = rest_row.id
+    if existing_ci is not None:
+        existing_ci.quantity = params.quantity
+    else:
+        session.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=params.quantity))
+
+    cart.restaurant_id = dish_rest.rest_id
     cart.override_diet = effective_diet
     cart.override_allergens = [a for a in effective_allergens if a not in set(profile.allergens)]
     cart.max_total_paise = new_cap_paise
@@ -308,7 +371,17 @@ async def add_to_cart(
     await _invalidate_pending_confirmations(session, user_id)
 
     await session.commit()
-    return await _build_cart_view(session, cart=cart, profile=profile, config=config)
+    return _assemble_cart_view(
+        cart=cart,
+        profile=profile,
+        effective_diet=effective_diet,
+        effective_allergens=effective_allergens,
+        item_rows=updated_item_rows,
+        rest_name=dish_rest.rest_name,
+        rest_lat=dish_rest.rest_lat,
+        rest_lng=dish_rest.rest_lng,
+        config=config,
+    )
 
 
 async def clear_cart(
@@ -331,4 +404,14 @@ async def clear_cart(
     cart.updated_at = datetime.now(UTC)
     await _invalidate_pending_confirmations(session, user_id)
     await session.commit()
-    return await _build_cart_view(session, cart=cart, profile=profile, config=config)
+    return _assemble_cart_view(
+        cart=cart,
+        profile=profile,
+        effective_diet=cast(DietType, profile.diet),
+        effective_allergens=[cast(CanonicalAllergen, a) for a in profile.allergens],
+        item_rows=[],
+        rest_name=None,
+        rest_lat=None,
+        rest_lng=None,
+        config=config,
+    )

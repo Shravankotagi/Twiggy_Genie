@@ -12,6 +12,8 @@ interface CartPanelProps {
   onClearCart: () => Promise<void>;
   onPreviewCheckout?: () => void;
   hasPendingConfirmation?: boolean;
+  error?: string | null;
+  onDismissError?: () => void;
 }
 
 export function CartPanel({
@@ -21,6 +23,8 @@ export function CartPanel({
   onClearCart,
   onPreviewCheckout,
   hasPendingConfirmation = false,
+  error = null,
+  onDismissError,
 }: CartPanelProps) {
   return (
     <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
@@ -84,11 +88,10 @@ export function CartPanel({
                   <div className="flex items-center rounded-lg border border-orange-200 bg-orange-50/60">
                     <button
                       type="button"
-                      disabled={loading}
                       onClick={() => {
                         void onUpdateQty(item.dishId, item.quantity - 1);
                       }}
-                      className="h-7 w-6 text-xs font-bold text-[#EA4C14] hover:bg-orange-100 disabled:opacity-50"
+                      className="h-7 w-6 text-xs font-bold text-[#EA4C14] hover:bg-orange-100"
                       aria-label={`Decrease ${item.name}`}
                     >
                       −
@@ -98,11 +101,10 @@ export function CartPanel({
                     </span>
                     <button
                       type="button"
-                      disabled={loading}
                       onClick={() => {
                         void onUpdateQty(item.dishId, item.quantity + 1);
                       }}
-                      className="h-7 w-6 text-xs font-bold text-[#EA4C14] hover:bg-orange-100 disabled:opacity-50"
+                      className="h-7 w-6 text-xs font-bold text-[#EA4C14] hover:bg-orange-100"
                       aria-label={`Increase ${item.name}`}
                     >
                       +
@@ -138,6 +140,21 @@ export function CartPanel({
               )}
             </div>
           </div>
+
+          {error && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
+              <span>{error}</span>
+              {onDismissError && (
+                <button
+                  type="button"
+                  onClick={onDismissError}
+                  className="shrink-0 font-semibold text-red-800 hover:underline"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
 
           {cart.warnings.length > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">

@@ -14,7 +14,7 @@ import type {
   ProfileResponse,
   ToolTraceEntryDto,
 } from '@/lib/contracts';
-import { formatRupees } from '@/lib/client-api';
+import { formatRupees, readApiError } from '@/lib/client-api';
 import { ALLERGEN_LABELS, ORDER_STATUS_LABELS } from '@/lib/ui-labels';
 import { CartPanel } from '@/components/CartPanel';
 import { ChatFoodCards } from '@/components/ChatFoodCards';
@@ -88,6 +88,7 @@ export function ChatWorkspace() {
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
   const [cart, setCart] = useState<CartView | null>(null);
   const [cartBusy, setCartBusy] = useState(false);
+  const [cartError, setCartError] = useState<string | null>(null);
   const [threads, setThreads] = useState<ChatThreadDto[]>([]);
   const [activeThread, setActiveThread] = useState<ChatThreadDto | null>(null);
   const [savedTraces, setSavedTraces] = useState<Record<string, ToolTraceEntryDto[]>>({});
@@ -105,6 +106,13 @@ export function ChatWorkspace() {
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const lastSpokenMsgIdRef = useRef<string | null>(null);
   const manualMuteRef = useRef(false);
+  const cartRef = useRef<CartView | null>(null);
+  const cartSeqRef = useRef(0);
+  const cartQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
 
   useEffect(() => {
     csrfRef.current = csrfToken;
@@ -359,40 +367,169 @@ export function ChatWorkspace() {
     await sendUserTurn(inputText);
   }
 
-  async function handleUpdateQty(dishId: string, quantity: number) {
-    setCartBusy(true);
-    try {
-      const res = await fetch('/api/bff/cart/items', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
-        },
-        body: JSON.stringify({ dishId, quantity }),
-      });
-      if (res.ok) {
-        setCart((await res.json()) as CartView);
-        await refreshSidebarState(threadIdRef.current);
-      }
-    } finally {
-      setCartBusy(false);
+  function applyOptimisticCartQty(
+    current: CartView | null,
+    dishId: string,
+    quantity: number,
+  ): CartView | null {
+    if (!current) {
+      return null;
     }
+    const existing = current.items.find((i) => i.dishId === dishId);
+    if (!existing) {
+      return null;
+    }
+    const nextItems =
+      quantity <= 0
+        ? current.items.filter((i) => i.dishId !== dishId)
+        : current.items.map((i) =>
+            i.dishId === dishId
+              ? { ...i, quantity, lineTotalPaise: i.unitPricePaise * quantity }
+              : i,
+          );
+    if (nextItems.length === 0) {
+      return {
+        ...current,
+        restaurantId: null,
+        restaurantName: null,
+        items: [],
+        totalPaise: 0,
+        etaMinutes: null,
+        maxTotalPaise: null,
+        warnings: [],
+      };
+    }
+    const nextTotal = nextItems.reduce((sum, i) => sum + i.lineTotalPaise, 0);
+    const nextWarnings: string[] = [];
+    if (profile?.defaultBudgetPaise != null && nextTotal > profile.defaultBudgetPaise) {
+      nextWarnings.push(
+        `Cart total ₹${Math.floor(nextTotal / 100)} exceeds your profile budget of ₹${Math.floor(profile.defaultBudgetPaise / 100)}.`,
+      );
+    }
+    if (nextTotal > 200_000) {
+      nextWarnings.push('Order exceeds ₹2,000 and will require a second confirmation.');
+    }
+    return {
+      ...current,
+      items: nextItems,
+      totalPaise: nextTotal,
+      warnings: nextWarnings,
+    };
+  }
+
+  async function handleUpdateQty(dishId: string, quantity: number) {
+    setCartError(null);
+    const seq = ++cartSeqRef.current;
+    const prevSnapshot = cartRef.current;
+    const optimistic = applyOptimisticCartQty(prevSnapshot, dishId, quantity);
+    const isBrandNewAdd = optimistic === null && quantity > 0;
+    if (optimistic !== null) {
+      cartRef.current = optimistic;
+      setCart(optimistic);
+    }
+    if (isBrandNewAdd) {
+      setCartBusy(true);
+    }
+    setActiveThread((cur) =>
+      cur && cur.pendingConfirmationId
+        ? { ...cur, pendingConfirmationId: null, pendingHighValue: false, highValueConfirmed: false }
+        : cur,
+    );
+
+    const task = cartQueueRef.current.then(async () => {
+      try {
+        const res = await fetch('/api/bff/cart/items', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-csrf-token': csrfRef.current,
+          },
+          body: JSON.stringify({ dishId, quantity }),
+        });
+        if (res.ok) {
+          const serverCart = (await res.json()) as CartView;
+          if (seq === cartSeqRef.current) {
+            cartRef.current = serverCart;
+            setCart(serverCart);
+          }
+        } else {
+          const msg = await readApiError(res, 'Could not update basket item.');
+          if (seq === cartSeqRef.current) {
+            cartRef.current = prevSnapshot;
+            setCart(prevSnapshot);
+            setCartError(msg);
+          }
+        }
+      } catch {
+        if (seq === cartSeqRef.current) {
+          cartRef.current = prevSnapshot;
+          setCart(prevSnapshot);
+          setCartError('Could not reach server to update basket. Please retry.');
+        }
+      } finally {
+        if (isBrandNewAdd && seq === cartSeqRef.current) {
+          setCartBusy(false);
+        }
+      }
+    });
+    cartQueueRef.current = task;
+    await task;
   }
 
   async function handleClearCart() {
-    setCartBusy(true);
-    try {
-      const res = await fetch('/api/bff/cart', {
-        method: 'DELETE',
-        headers: { 'x-csrf-token': csrfToken },
-      });
-      if (res.ok) {
-        setCart((await res.json()) as CartView);
-        await refreshSidebarState(threadIdRef.current);
-      }
-    } finally {
-      setCartBusy(false);
+    setCartError(null);
+    const seq = ++cartSeqRef.current;
+    const prevSnapshot = cartRef.current;
+    if (prevSnapshot) {
+      const emptyCart: CartView = {
+        ...prevSnapshot,
+        restaurantId: null,
+        restaurantName: null,
+        items: [],
+        totalPaise: 0,
+        etaMinutes: null,
+        maxTotalPaise: null,
+        warnings: [],
+      };
+      cartRef.current = emptyCart;
+      setCart(emptyCart);
     }
+    setActiveThread((cur) =>
+      cur && cur.pendingConfirmationId
+        ? { ...cur, pendingConfirmationId: null, pendingHighValue: false, highValueConfirmed: false }
+        : cur,
+    );
+
+    const task = cartQueueRef.current.then(async () => {
+      try {
+        const res = await fetch('/api/bff/cart', {
+          method: 'DELETE',
+          headers: { 'x-csrf-token': csrfRef.current },
+        });
+        if (res.ok) {
+          const serverCart = (await res.json()) as CartView;
+          if (seq === cartSeqRef.current) {
+            cartRef.current = serverCart;
+            setCart(serverCart);
+          }
+        } else {
+          const msg = await readApiError(res, 'Could not update basket item.');
+          if (seq === cartSeqRef.current) {
+            cartRef.current = prevSnapshot;
+            setCart(prevSnapshot);
+            setCartError(msg);
+          }
+        }
+      } catch {
+        if (seq === cartSeqRef.current) {
+          cartRef.current = prevSnapshot;
+          setCart(prevSnapshot);
+          setCartError('Could not clear basket. Please retry.');
+        }
+      }
+    });
+    cartQueueRef.current = task;
+    await task;
   }
 
   async function handleLogout() {
@@ -829,6 +966,8 @@ export function ChatWorkspace() {
             onUpdateQty={handleUpdateQty}
             onClearCart={handleClearCart}
             hasPendingConfirmation={Boolean(activeThread?.pendingConfirmationId)}
+            error={cartError}
+            onDismissError={() => setCartError(null)}
             onPreviewCheckout={() => {
               void sendUserTurn('Please preview my current basket so I can confirm and place the order.');
             }}
@@ -881,6 +1020,8 @@ export function ChatWorkspace() {
               onUpdateQty={handleUpdateQty}
               onClearCart={handleClearCart}
               hasPendingConfirmation={Boolean(activeThread?.pendingConfirmationId)}
+              error={cartError}
+              onDismissError={() => setCartError(null)}
               onPreviewCheckout={() => {
                 setMobileSheetOpen(false);
                 void sendUserTurn(
