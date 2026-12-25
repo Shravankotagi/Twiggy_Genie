@@ -25,6 +25,7 @@ from twiggy.db.models import (
     ChatThread,
     Confirmation,
     Dish,
+    GroupOrderSession,
     Order,
     OrderEvent,
     Profile,
@@ -403,6 +404,16 @@ async def place_order(
         update(ChatThread)
         .where(ChatThread.user_id == user_id)
         .values(pending_confirmation_id=None, pending_high_value=False, high_value_confirmed=False)
+    )
+    await session.execute(
+        update(GroupOrderSession)
+        .where(
+            and_(
+                GroupOrderSession.cart_id == cart.id,
+                GroupOrderSession.status.in_(("OPEN", "LOCKED")),
+            )
+        )
+        .values(status="CLOSED", updated_at=now_utc)
     )
 
     await session.commit()

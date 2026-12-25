@@ -74,6 +74,7 @@ def _assemble_cart_view(
     rest_lat: float | None,
     rest_lng: float | None,
     config: DomainRuntimeConfig,
+    added_by_names: dict[str, str | None] | None = None,
 ) -> CartView:
     items: list[CartItemView] = []
     total_paise = 0
@@ -91,6 +92,7 @@ def _assemble_cart_view(
                 lineTotalPaise=line_total,
                 prepMinutes=d.prep_minutes,
                 spiceLevel=d.spice_level,
+                addedByName=(added_by_names.get(d.id) if added_by_names else None),
             )
         )
 
@@ -157,7 +159,7 @@ async def _build_cart_view(
 
     rows = (
         await session.execute(
-            select(CartItem.quantity, Dish)
+            select(CartItem.quantity, Dish, CartItem.added_by_name)
             .join(Dish, Dish.id == CartItem.dish_id)
             .where(CartItem.cart_id == cart.id)
         )
@@ -179,11 +181,12 @@ async def _build_cart_view(
         profile=profile,
         effective_diet=effective_diet,
         effective_allergens=effective_allergens,
-        item_rows=[(qty, d) for qty, d in rows],
+        item_rows=[(qty, d) for qty, d, _ in rows],
         rest_name=rest_row.name if rest_row else None,
         rest_lat=rest_row.lat if rest_row else None,
         rest_lng=rest_row.lng if rest_row else None,
         config=config,
+        added_by_names={d.id: added_by for _, d, added_by in rows},
     )
 
 
@@ -208,6 +211,7 @@ async def add_to_cart(
     user_id: uuid.UUID,
     params: AddToCartInput,
     config: DomainRuntimeConfig = DomainRuntimeConfig(),
+    added_by_name: str | None = None,
 ) -> CartView:
     """Add/update/remove a dish with strict closed, diet, allergen, mutex, and budget checks."""
     profile = await session.scalar(select(Profile).where(Profile.user_id == user_id))
@@ -275,6 +279,9 @@ async def add_to_cart(
             rest_lat=dish_rest.rest_lat if kept_rows else None,
             rest_lng=dish_rest.rest_lng if kept_rows else None,
             config=config,
+            added_by_names={
+                ci.dish_id: ci.added_by_name for ci, d in existing_rows if d.id != dish.id
+            },
         )
 
     if not is_restaurant_open_now(
@@ -357,10 +364,27 @@ async def add_to_cart(
             409,
         )
 
+    added_by_map = {ci.dish_id: ci.added_by_name for ci, _ in existing_rows}
+    sanitized_added_by = (
+        sanitize_catalog_text(added_by_name, 40)
+        if added_by_name and added_by_name.strip()
+        else None
+    )
     if existing_ci is not None:
         existing_ci.quantity = params.quantity
+        if sanitized_added_by is not None:
+            existing_ci.added_by_name = sanitized_added_by
+            added_by_map[dish.id] = sanitized_added_by
     else:
-        session.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=params.quantity))
+        session.add(
+            CartItem(
+                cart_id=cart.id,
+                dish_id=dish.id,
+                quantity=params.quantity,
+                added_by_name=sanitized_added_by,
+            )
+        )
+        added_by_map[dish.id] = sanitized_added_by
 
     cart.restaurant_id = dish_rest.rest_id
     cart.override_diet = effective_diet
@@ -381,6 +405,7 @@ async def add_to_cart(
         rest_lat=dish_rest.rest_lat,
         rest_lng=dish_rest.rest_lng,
         config=config,
+        added_by_names=added_by_map,
     )
 
 

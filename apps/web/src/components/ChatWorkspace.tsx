@@ -10,9 +10,13 @@ import type {
   ChatMessageDto,
   ChatThreadDto,
   ConfirmAction,
+  GroupActiveOrderResponse,
+  GroupOrderHostView,
+  GroupSessionStatus,
   OrderResponse,
   ProfileResponse,
   ToolTraceEntryDto,
+  WeatherSuggestionsResponse,
 } from '@/lib/contracts';
 import { formatRupees, readApiError } from '@/lib/client-api';
 import { ALLERGEN_LABELS, ORDER_STATUS_LABELS } from '@/lib/ui-labels';
@@ -100,6 +104,12 @@ export function ChatWorkspace() {
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [weather, setWeather] = useState<WeatherSuggestionsResponse | null>(null);
+  const [showWeatherBar, setShowWeatherBar] = useState(false);
+  const [groupSession, setGroupSession] = useState<GroupOrderHostView | null>(null);
+  const [groupShareUrl, setGroupShareUrl] = useState<string | null>(null);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupCopied, setGroupCopied] = useState(false);
   const threadIdRef = useRef<string | undefined>(undefined);
   const csrfRef = useRef('');
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -119,10 +129,11 @@ export function ChatWorkspace() {
   }, [csrfToken]);
 
   const refreshSidebarState = useCallback(async (threadIdToLoad?: string) => {
-    const [cartRes, ordersRes, threadsRes] = await Promise.all([
+    const [cartRes, ordersRes, threadsRes, groupRes] = await Promise.all([
       fetch('/api/bff/cart'),
       fetch('/api/bff/orders'),
       fetch('/api/bff/chat/threads'),
+      fetch('/api/bff/group-orders/active'),
     ]);
     if (cartRes.ok) {
       setCart((await cartRes.json()) as CartView);
@@ -139,6 +150,18 @@ export function ChatWorkspace() {
         const match = threadsData.threads.find((t) => t.id === targetId);
         if (match) {
           setActiveThread(match);
+        }
+      }
+    }
+    if (groupRes.ok) {
+      const gData = (await groupRes.json()) as GroupActiveOrderResponse;
+      setGroupSession(gData.session);
+      if (!gData.session) {
+        setGroupShareUrl(null);
+      } else if (typeof window !== 'undefined') {
+        const savedUrl = window.localStorage.getItem(`tg_group_link_${gData.session.sessionId}`);
+        if (savedUrl) {
+          setGroupShareUrl(savedUrl);
         }
       }
     }
@@ -188,9 +211,15 @@ export function ChatWorkspace() {
         csrfRef.current = tok;
         setCsrfToken(tok);
 
-        const profRes = await fetch('/api/bff/profile');
+        const [profRes, weatherRes] = await Promise.all([
+          fetch('/api/bff/profile'),
+          fetch('/api/bff/weather/suggestions'),
+        ]);
         if (profRes.ok) {
           setProfile((await profRes.json()) as ProfileResponse);
+        }
+        if (weatherRes.ok) {
+          setWeather((await weatherRes.json()) as WeatherSuggestionsResponse);
         }
 
         await refreshSidebarState();
@@ -242,6 +271,21 @@ export function ChatWorkspace() {
       onEnd: () => setSpeakingMsgId((cur) => (cur === lastAssistant.id ? null : cur)),
     });
   }, [messages, status, voiceRepliesEnabled, voiceCaps.tts]);
+
+  useEffect(() => {
+    if (!groupSession || groupSession.status !== 'OPEN') {
+      return;
+    }
+    const timer = setInterval(() => {
+      void fetch('/api/bff/cart').then(async (res) => {
+        if (res.ok) {
+          const latest = (await res.json()) as CartView;
+          setCart(latest);
+        }
+      });
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [groupSession]);
 
   const handleOrderUpdated = useCallback((updated: OrderResponse) => {
     setLatestOrder(updated);
@@ -351,8 +395,14 @@ export function ChatWorkspace() {
       onError: (code) => {
         setListening(false);
         if (code === 'not-allowed' || code === 'service-not-allowed') {
-          setVoiceNotice('Microphone permission was blocked. Allow mic access to speak.');
-        } else if (code !== 'aborted' && code !== 'no-speech') {
+          setVoiceNotice(
+            'Microphone access is blocked by your browser or OS settings. Allow mic access and retry.',
+          );
+        } else if (code === 'audio-capture') {
+          setVoiceNotice('No active microphone detected. Connect a mic and retry.');
+        } else if (code === 'no-speech') {
+          setVoiceNotice('Did not hear speech — tap the mic and speak closer to your microphone.');
+        } else if (code !== 'aborted') {
           setVoiceNotice(`Voice input issue (${code}). Type your order or retry.`);
         }
       },
@@ -532,6 +582,92 @@ export function ChatWorkspace() {
     await task;
   }
 
+  async function handleCreateGroupLink() {
+    setGroupBusy(true);
+    setCartError(null);
+    try {
+      const res = await fetch('/api/bff/group-orders', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-csrf-token': csrfRef.current,
+        },
+        body: JSON.stringify({ title: 'Group Order' }),
+      });
+      if (!res.ok) {
+        setCartError(await readApiError(res, 'Could not create group link.'));
+        return;
+      }
+      const created = (await res.json()) as GroupOrderHostView;
+      setGroupSession(created);
+      if (created.shareToken && typeof window !== 'undefined') {
+        const shareUrl = `${window.location.origin}/group/${created.shareToken}`;
+        window.localStorage.setItem(`tg_group_link_${created.sessionId}`, shareUrl);
+        setGroupShareUrl(shareUrl);
+        try {
+          await navigator.clipboard?.writeText(shareUrl);
+          setGroupCopied(true);
+          setTimeout(() => setGroupCopied(false), 2500);
+        } catch {
+          // Clipboard may require manual copy in restricted frames
+        }
+      }
+    } catch {
+      setCartError('Could not create group order link.');
+    } finally {
+      setGroupBusy(false);
+    }
+  }
+
+  async function handleCopyGroupLink() {
+    if (!groupShareUrl) {
+      return;
+    }
+    try {
+      await navigator.clipboard?.writeText(groupShareUrl);
+      setGroupCopied(true);
+      setTimeout(() => setGroupCopied(false), 2500);
+    } catch {
+      setCartError(`Share this link: ${groupShareUrl}`);
+    }
+  }
+
+  async function handleUpdateGroupStatus(nextStatus: GroupSessionStatus) {
+    if (!groupSession) {
+      return;
+    }
+    setGroupBusy(true);
+    setCartError(null);
+    try {
+      const res = await fetch(`/api/bff/group-orders/${encodeURIComponent(groupSession.sessionId)}`, {
+        method: 'PATCH',
+        headers: {
+          'content-type': 'application/json',
+          'x-csrf-token': csrfRef.current,
+        },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) {
+        setCartError(await readApiError(res, 'Could not update group link status.'));
+        return;
+      }
+      const updated = (await res.json()) as GroupOrderHostView;
+      if (updated.status === 'CLOSED') {
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem(`tg_group_link_${updated.sessionId}`);
+        }
+        setGroupSession(null);
+        setGroupShareUrl(null);
+      } else {
+        setGroupSession(updated);
+      }
+    } catch {
+      setCartError('Could not update group order link.');
+    } finally {
+      setGroupBusy(false);
+    }
+  }
+
   async function handleLogout() {
     await fetch('/api/bff/auth/logout', {
       method: 'POST',
@@ -599,6 +735,23 @@ export function ChatWorkspace() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 text-xs sm:gap-2">
+            {weather && (
+              <button
+                type="button"
+                onClick={() => setShowWeatherBar((prev) => !prev)}
+                title="Show 5 weather & time-of-day food suggestions"
+                className={`hidden items-center gap-1 rounded-xl border px-2.5 py-1.5 font-semibold transition md:inline-flex ${
+                  showWeatherBar
+                    ? 'border-[#EA4C14] bg-orange-50 text-[#EA4C14]'
+                    : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                <span>{weather.weatherIcon}</span>
+                <span className="tabular-nums">{weather.tempC}°C</span>
+                <span className="text-stone-400">·</span>
+                <span>Weather Picks</span>
+              </button>
+            )}
             {voiceCaps.tts && (
               <button
                 type="button"
@@ -677,13 +830,19 @@ export function ChatWorkspace() {
             {messages.length === 0 && (
               <div className="flex h-full min-h-[300px] items-center justify-center">
                 <div className="w-full max-w-xl rounded-2xl border border-orange-100 bg-gradient-to-b from-orange-50/60 to-white p-5 sm:p-6">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-[#EA4C14]">
                       AI Food Concierge
                     </span>
                     {profile && (
                       <span className="text-[11px] font-medium text-stone-500">
                         Delivering in {profile.city}
+                      </span>
+                    )}
+                    {weather && (
+                      <span className="rounded-full border border-stone-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-stone-700">
+                        {weather.weatherIcon} {weather.tempC}°C · {weather.conditionLabel} ·{' '}
+                        {weather.timeLabel}
                       </span>
                     )}
                   </div>
@@ -711,6 +870,51 @@ export function ChatWorkspace() {
                       </button>
                     ))}
                   </div>
+                  {weather && weather.suggestions.length > 0 && (
+                    <div className="mt-4 border-t border-stone-200/80 pt-3.5">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-[11px] font-bold tracking-wide text-stone-500 uppercase">
+                          Weather &amp; Time Picks ({weather.city})
+                        </span>
+                        <span className="text-[11px] font-medium text-stone-400">
+                          5 mood picks
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {weather.suggestions.map((w) => (
+                          <button
+                            key={w.id}
+                            type="button"
+                            onClick={() => {
+                              void sendUserTurn(w.prompt);
+                            }}
+                            className={`flex items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition hover:border-[#EA4C14] hover:bg-orange-50/40 ${
+                              w.isRecommendedNow
+                                ? 'border-orange-300 bg-orange-50/60'
+                                : 'border-stone-200 bg-white'
+                            }`}
+                          >
+                            <span className="mt-0.5 text-base" aria-hidden="true">
+                              {w.icon}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center gap-1.5 text-xs font-bold text-stone-900">
+                                <span className="truncate">{w.title}</span>
+                                {w.isRecommendedNow && (
+                                  <span className="shrink-0 rounded-full bg-[#EA4C14] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                                    NOW
+                                  </span>
+                                )}
+                              </span>
+                              <span className="mt-0.5 block truncate text-[11px] text-stone-500">
+                                {w.subtitle}
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -857,6 +1061,27 @@ export function ChatWorkspace() {
             </div>
           )}
 
+          {showWeatherBar && weather && weather.suggestions.length > 0 && (
+            <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-t border-stone-200 bg-[#FAFAF8] px-3 py-2 text-xs">
+              <span className="shrink-0 font-bold text-stone-500">
+                {weather.weatherIcon} {weather.tempC}°C:
+              </span>
+              {weather.suggestions.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => {
+                    setShowWeatherBar(false);
+                    void sendUserTurn(w.prompt);
+                  }}
+                  className="shrink-0 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-800 hover:border-[#EA4C14] hover:bg-orange-50"
+                >
+                  {w.icon} {w.title}
+                </button>
+              ))}
+            </div>
+          )}
+
           {(listening || voiceNotice) && (
             <div
               className={`flex shrink-0 items-center justify-between border-t px-4 py-1.5 text-xs ${
@@ -968,6 +1193,19 @@ export function ChatWorkspace() {
             hasPendingConfirmation={Boolean(activeThread?.pendingConfirmationId)}
             error={cartError}
             onDismissError={() => setCartError(null)}
+            groupSession={groupSession}
+            groupShareUrl={groupShareUrl}
+            groupBusy={groupBusy}
+            groupCopied={groupCopied}
+            onCreateGroupLink={() => {
+              void handleCreateGroupLink();
+            }}
+            onCopyGroupLink={() => {
+              void handleCopyGroupLink();
+            }}
+            onUpdateGroupStatus={(nextStatus) => {
+              void handleUpdateGroupStatus(nextStatus);
+            }}
             onPreviewCheckout={() => {
               void sendUserTurn('Please preview my current basket so I can confirm and place the order.');
             }}
@@ -1022,6 +1260,19 @@ export function ChatWorkspace() {
               hasPendingConfirmation={Boolean(activeThread?.pendingConfirmationId)}
               error={cartError}
               onDismissError={() => setCartError(null)}
+              groupSession={groupSession}
+              groupShareUrl={groupShareUrl}
+              groupBusy={groupBusy}
+              groupCopied={groupCopied}
+              onCreateGroupLink={() => {
+                void handleCreateGroupLink();
+              }}
+              onCopyGroupLink={() => {
+                void handleCopyGroupLink();
+              }}
+              onUpdateGroupStatus={(nextStatus) => {
+                void handleUpdateGroupStatus(nextStatus);
+              }}
               onPreviewCheckout={() => {
                 setMobileSheetOpen(false);
                 void sendUserTurn(

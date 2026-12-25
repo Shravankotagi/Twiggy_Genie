@@ -156,6 +156,7 @@ class CartItem(Base):
         Text, ForeignKey("dishes.id", ondelete="cascade"), nullable=False
     )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    added_by_name: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Confirmation(Base):
@@ -294,6 +295,32 @@ class GenieResponseCache(Base):
     allergens: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
     payload: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
     hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class GroupOrderSession(Base):
+    __tablename__ = "group_order_sessions"
+    __table_args__ = (
+        Index("group_order_sessions_host_status_idx", "host_user_id", "status"),
+        Index("group_order_sessions_cart_status_idx", "cart_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    host_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="cascade"), nullable=False
+    )
+    cart_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("carts.id", ondelete="cascade"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    share_token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="OPEN")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

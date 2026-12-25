@@ -29,6 +29,7 @@ from twiggy.domain.chat_service import append_chat_turn, create_chat_thread, get
 from twiggy.domain.errors import DomainError
 from twiggy.domain.order_service import get_recent_order_preferences
 from twiggy.domain.profile_service import get_profile
+from twiggy.domain.weather_service import format_weather_context_line, get_weather_suggestions
 
 router = APIRouter(prefix="/api", tags=["genie-chat"])
 
@@ -143,6 +144,12 @@ async def post_chat(
         else await get_recent_order_preferences(session, user_id=auth.user_id, limit=5)
     )
     has_model_override = getattr(request.app.state, "model_caller_override", None) is not None
+    weather_context: str | None = None
+    if payload.confirmAction is None:
+        weather_info = await get_weather_suggestions(
+            profile.city, allow_network=not has_model_override
+        )
+        weather_context = format_weather_context_line(weather_info)
 
     req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
     internal_token = mint_internal_mcp_token(
@@ -188,6 +195,7 @@ async def post_chat(
                     model_caller=model_caller,
                     recent_orders=recent_orders,
                     current_cart=current_cart,
+                    weather_context=weather_context,
                     on_event=_emit,
                     cache_session_factory=(
                         runtime.session_factory

@@ -50,6 +50,9 @@ class AppRuntime:
     token_rate_limiter: SlidingWindowRateLimiter = field(
         default_factory=lambda: SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
     )
+    group_rate_limiter: SlidingWindowRateLimiter = field(
+        default_factory=lambda: SlidingWindowRateLimiter(max_requests=90, window_seconds=60.0)
+    )
 
     def resolve_llm(self) -> tuple[Literal["groq", "gemini"], str, str]:
         """Resolve active LLM provider, API key, and model name from runtime configuration."""

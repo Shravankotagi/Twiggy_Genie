@@ -139,6 +139,7 @@ export function startVoiceRecognition(handlers: {
   rec.maxAlternatives = 1;
 
   let submitted = false;
+  let latestInterim = '';
   rec.onresult = (ev) => {
     let interim = '';
     let finalText = '';
@@ -158,8 +159,10 @@ export function startVoiceRecognition(handlers: {
     const cleanInterim = interim.trim();
     if (cleanFinal && !submitted) {
       submitted = true;
+      latestInterim = '';
       handlers.onFinal(cleanFinal);
     } else if (cleanInterim) {
+      latestInterim = cleanInterim;
       handlers.onInterim(cleanInterim);
     }
   };
@@ -169,9 +172,20 @@ export function startVoiceRecognition(handlers: {
   };
 
   rec.onend = () => {
+    if (!submitted && latestInterim) {
+      submitted = true;
+      const pending = latestInterim;
+      latestInterim = '';
+      handlers.onFinal(pending);
+    }
     handlers.onEnd();
   };
 
-  rec.start();
+  try {
+    rec.start();
+  } catch {
+    handlers.onError('start-failed');
+    return null;
+  }
   return rec;
 }

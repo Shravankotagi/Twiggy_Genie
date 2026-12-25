@@ -1,6 +1,6 @@
 'use client';
 
-import type { CartView } from '@/lib/contracts';
+import type { CartView, GroupOrderHostView, GroupSessionStatus } from '@/lib/contracts';
 import { formatRupees } from '@/lib/client-api';
 import { ALLERGEN_LABELS } from '@/lib/ui-labels';
 import { DietBadge, FssaiIcon, SpiceBadge } from '@/components/FoodBadges';
@@ -14,6 +14,13 @@ interface CartPanelProps {
   hasPendingConfirmation?: boolean;
   error?: string | null;
   onDismissError?: () => void;
+  groupSession?: GroupOrderHostView | null;
+  groupShareUrl?: string | null;
+  groupBusy?: boolean;
+  groupCopied?: boolean;
+  onCreateGroupLink?: () => void;
+  onCopyGroupLink?: () => void;
+  onUpdateGroupStatus?: (status: GroupSessionStatus) => void;
 }
 
 export function CartPanel({
@@ -25,6 +32,13 @@ export function CartPanel({
   hasPendingConfirmation = false,
   error = null,
   onDismissError,
+  groupSession = null,
+  groupShareUrl = null,
+  groupBusy = false,
+  groupCopied = false,
+  onCreateGroupLink,
+  onCopyGroupLink,
+  onUpdateGroupStatus,
 }: CartPanelProps) {
   return (
     <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
@@ -77,11 +91,16 @@ export function CartPanel({
                     <FssaiIcon kind={cart.effectiveDiet} />
                     <p className="truncate text-[13px] font-semibold text-stone-900">{item.name}</p>
                   </div>
-                  <div className="mt-1 flex items-center gap-1.5">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <span className="text-xs text-stone-500 tabular-nums">
                       {formatRupees(item.unitPricePaise)}
                     </span>
                     <SpiceBadge level={item.spiceLevel} />
+                    {item.addedByName && (
+                      <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700">
+                        by {item.addedByName}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -173,6 +192,83 @@ export function CartPanel({
             >
               Review &amp; Place Order · {formatRupees(cart.totalPaise)}
             </button>
+          )}
+        </div>
+      )}
+
+      {onCreateGroupLink && (
+        <div className="mt-3 border-t border-stone-200 pt-3">
+          {!groupSession ? (
+            <button
+              type="button"
+              disabled={groupBusy}
+              onClick={onCreateGroupLink}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-[#FAFAF8] px-3 py-2 text-xs font-semibold text-stone-800 transition hover:border-[#EA4C14] hover:bg-orange-50/40 disabled:opacity-50"
+            >
+              <span>🤝</span>
+              <span>{groupBusy ? 'Creating link…' : 'Start Group Order Link'}</span>
+            </button>
+          ) : (
+            <div className="space-y-2 rounded-xl border border-stone-200 bg-[#FAFAF8] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-stone-900">
+                  Group Link ·{' '}
+                  <span
+                    className={
+                      groupSession.status === 'OPEN' ? 'text-[#0F6B46]' : 'text-amber-700'
+                    }
+                  >
+                    {groupSession.status === 'OPEN' ? 'Live' : 'Locked'}
+                  </span>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {onUpdateGroupStatus && (
+                    <button
+                      type="button"
+                      disabled={groupBusy}
+                      onClick={() =>
+                        onUpdateGroupStatus(
+                          groupSession.status === 'OPEN' ? 'LOCKED' : 'OPEN',
+                        )
+                      }
+                      className="rounded-lg border border-stone-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-stone-700 hover:bg-stone-100"
+                    >
+                      {groupSession.status === 'OPEN' ? 'Lock' : 'Unlock'}
+                    </button>
+                  )}
+                  {onUpdateGroupStatus && (
+                    <button
+                      type="button"
+                      disabled={groupBusy}
+                      onClick={() => onUpdateGroupStatus('CLOSED')}
+                      className="rounded-lg border border-stone-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-50"
+                    >
+                      End
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {groupShareUrl ? (
+                  <button
+                    type="button"
+                    onClick={onCopyGroupLink}
+                    className="flex-1 rounded-lg bg-stone-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-stone-800"
+                  >
+                    {groupCopied ? 'Copied Link ✓' : 'Copy Friend Link'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={groupBusy}
+                    onClick={onCreateGroupLink}
+                    className="flex-1 rounded-lg bg-stone-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-stone-800"
+                  >
+                    Rotate &amp; Copy Link
+                  </button>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}

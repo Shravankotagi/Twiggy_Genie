@@ -659,6 +659,7 @@ async def run_genie_turn(
     max_steps: int = 8,
     recent_orders: list[str] | None = None,
     current_cart: CartView | None = None,
+    weather_context: str | None = None,
     on_event: Callable[[dict[str, object]], Awaitable[None]] | None = None,
     tool_override_hook: Callable[[str, dict[str, object]], Awaitable[None]] | None = None,
     cache_session_factory: async_sessionmaker[AsyncSession] | None = None,
@@ -722,6 +723,7 @@ async def run_genie_turn(
         gate_prompt_hint=gate.gate_prompt_hint,
         recent_orders=recent_orders,
         current_cart=current_cart,
+        weather_context=weather_context,
     )
 
     trimmed_history = history_messages[-_MAX_LLM_HISTORY_MESSAGES:]

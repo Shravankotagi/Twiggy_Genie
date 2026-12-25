@@ -101,6 +101,7 @@ class CartItemView(CamelModel):
     lineTotalPaise: int = Field(gt=0)
     prepMinutes: int = Field(gt=0)
     spiceLevel: int = Field(ge=0, le=5)
+    addedByName: str | None = None
 
 
 class CartView(CamelModel):

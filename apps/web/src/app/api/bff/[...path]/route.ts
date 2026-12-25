@@ -10,6 +10,8 @@ const ALLOWED_PREFIXES = new Set([
   'cart',
   'orders',
   'chat',
+  'group-orders',
+  'weather',
 ]);
 
 function extractSessionFromSetCookie(setCookie: string | null): string | null {

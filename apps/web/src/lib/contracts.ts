@@ -41,6 +41,7 @@ export interface CartItemView {
   lineTotalPaise: number;
   prepMinutes: number;
   spiceLevel: number;
+  addedByName?: string | null;
 }
 
 export interface CartView {
@@ -122,4 +123,91 @@ export interface ChatThreadDto {
   highValueConfirmed: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export type GroupSessionStatus = 'OPEN' | 'LOCKED' | 'CLOSED';
+
+export interface GroupOrderHostView {
+  sessionId: string;
+  cartId: string;
+  title: string;
+  status: GroupSessionStatus;
+  expiresAt: string;
+  createdAt: string;
+  shareToken?: string | null;
+}
+
+export interface GroupActiveOrderResponse {
+  session: GroupOrderHostView | null;
+}
+
+export interface DishSummary {
+  id: string;
+  restaurantId: string;
+  name: string;
+  vegType: 'veg' | 'egg' | 'nonveg';
+  jainFriendly: boolean;
+  spiceLevel: number;
+  allergens: CanonicalAllergen[];
+  pricePaise: number;
+  prepMinutes: number;
+  rating: number;
+}
+
+export interface RestaurantSummary {
+  id: string;
+  name: string;
+  city: CityName;
+  cuisine: string;
+  lat: number;
+  lng: number;
+  rating: number;
+  openHours: string;
+  isOpen: boolean;
+  currentlyOpen: boolean;
+  priceBand: number;
+  etaMinutes: number;
+  matchingDishes?: DishSummary[] | null;
+}
+
+export interface GetMenuResponse {
+  restaurant: RestaurantSummary;
+  dishes: DishSummary[];
+  hiddenUnsafeCount: number;
+}
+
+export interface GroupOrderShareView {
+  sessionId: string;
+  title: string;
+  status: GroupSessionStatus;
+  expiresAt: string;
+  city: CityName;
+  diet: DietType;
+  allergens: CanonicalAllergen[];
+  cart: CartView;
+  restaurants: RestaurantSummary[];
+  menu: GetMenuResponse | null;
+}
+
+export type TimeSlot = 'morning' | 'afternoon' | 'evening' | 'late_night';
+
+export interface WeatherSuggestionCard {
+  id: string;
+  icon: string;
+  title: string;
+  subtitle: string;
+  prompt: string;
+  isRecommendedNow: boolean;
+}
+
+export interface WeatherSuggestionsResponse {
+  city: CityName;
+  timeSlot: TimeSlot;
+  timeLabel: string;
+  tempC: number;
+  conditionCode: number;
+  conditionLabel: string;
+  weatherIcon: string;
+  source: 'open-meteo' | 'fallback';
+  suggestions: WeatherSuggestionCard[];
 }

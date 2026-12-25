@@ -11,6 +11,7 @@ def build_genie_system_prompt(
     gate_prompt_hint: str | None = None,
     recent_orders: list[str] | None = None,
     current_cart: CartView | None = None,
+    weather_context: str | None = None,
 ) -> str:
     """Build the authoritative Genie agent system prompt (zero untrusted catalog descriptions)."""
     budget_text = (
@@ -104,5 +105,8 @@ def build_genie_system_prompt(
 
     if gate_prompt_hint:
         lines.extend(["", f"SERVER GATE STATUS: {gate_prompt_hint}"])
+
+    if weather_context:
+        lines.extend(["", f"LOCAL CONTEXT: {weather_context}"])
 
     return "\n".join(lines)
