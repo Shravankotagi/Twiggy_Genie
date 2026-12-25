@@ -76,14 +76,14 @@ python -m evals.run
 ```
 
 ### Latest Eval Results (`evals/reports/latest.md`)
-- **Stack / Model (Full Batch Baseline):** `FastAPI + MCPServer + LangGraph + google-genai` (`gemini-3.5-flash-lite`)
-- **Date:** `2026-12-23T09:13:00Z`
-- **Task Success:** `40/41` (`97.6%`) across full batch (`40/40` on `data/intents.json`) with **`0` constraint violations**
-- **Targeted Re-run (`mumbai-high-value` fix on Gemini):** `[mumbai-high-value] PASS | tools=5 | 56678ms | order=True`
-- **Targeted Verification (`Groq openai/gpt-oss-120b`):** `[1] PASS | tools=4 | 37448ms | order=True` and `[mumbai-high-value] PASS | tools=4 | 40450ms | order=True`
-- **Note on Full Post-Hardening Batch Rerun:** After adding Item 5 (`has_explanation_or_alternative` + sleep-excluded latency), full 41-intent live batch execution was blocked by free-tier daily quota caps (`429` RPD exhausted on Gemini and `1` RPD remaining on Groq `openai/gpt-oss-120b`); Item 5 rules are verified deterministically in `tests/test_evals_judge.py`.
-- **Average Tool Calls / Latency (Baseline):** `5.46` tools/intent · `p50: 41,290 ms` · `p95: 56,861 ms`
-- **Token Usage (Baseline):** `1,028,425` input / `12,666` output (`~$0.08093 USD`)
+- **Stack / Model:** `FastAPI + MCPServer + LangGraph + google-genai` (`gemini-3.1-flash-lite`, production response cache disabled)
+- **Date:** `2026-12-25T05:37:23.718284+00:00`
+- **Task Success:** `40/41` (`97.6%`) across full batch (`39/40` on `data/intents.json` + **`mumbai-high-value` PASS**) with **`0` constraint violations**
+  - **Honest Failure Note (`#1`):** `Satisfiable intent did not complete an order` (on Turn 2 in `evals/run.py`, where `current_cart` is omitted, the model guessed a placeholder dish ID and hit `max_steps=8` after `view_cart` instead of `preview_order`; live `/api/chat` avoids this by injecting `CURRENT BASKET`).
+  - **Mumbai `> ₹2,000` Rule (`mumbai-high-value`):** `[mumbai-high-value] PASS | tools=4 | 7736ms | order=True` (`15` paneer biryanis, enforcing 2 explicit confirmations).
+- **Average Tool Calls / Latency (Sleep-Excluded):** `3.61` tools/intent · `p50: 8,252 ms` · `p95: 58,891 ms`
+- **Token Usage:** `571,283` input / `11,367` output (`~$0.04626 USD`)
+- **Targeted Groq Verification (`openai/gpt-oss-120b`):** `[1] PASS | tools=4 | 37448ms | order=True` and `[mumbai-high-value] PASS | tools=4 | 40450ms | order=True`
 
 ---
 

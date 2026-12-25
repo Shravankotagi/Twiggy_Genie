@@ -33,6 +33,10 @@
   - Added Alembic migration `0002_genie_response_cache` and `GenieResponseCache` model (`src/twiggy/db/models.py`) + stateless cache service (`src/twiggy/domain/cache_service.py`) keyed by SHA-256 `(normalized_query, city, diet, sorted_allergens, budget)` (`24h` TTL).
   - Supports zero-LLM `answer` cache hits (common clarifications/refusals) and `dish_plan` hits replaying `add_to_cart` + `preview_order` live over `/mcp` with automatic stale-row invalidation & LLM fallback if a restaurant closes.
   - Added zero-LLM confirmation fast-path for `confirmAction` (`confirm` / `confirm_high_value`) in `src/twiggy/agent/graph.py`, trimmed history (`_MAX_LLM_HISTORY_MESSAGES = 6`) & `RECENT ORDERS` injection, tightened `max_steps = 6`, and instructed Genie to skip redundant `get_menu` when `matchingDishes` already answers the request (`tests/test_response_cache.py` verified **3/3**).
+- [x] **Production Cache Disable, Fresh-DB CI Fix & Full 41-Intent Eval Rerun (`2026-12-25`):**
+  - Disabled `ENABLE_RESPONSE_CACHE` by default and hard-disabled it when `NODE_ENV=production` (`settings.py`, `main.py`, `routes_chat.py`) and in `evals/run.py`.
+  - Fixed 3 fresh-DB fixture queries (`test_chat_agent.py`, `test_commerce_integration.py`, `test_response_cache.py`) to filter `func.cardinality(Dish.allergens) == 0` in SQL instead of `.limit(20)`, passing **36/36** on a fresh migrated & seeded Postgres 17 DB and confirming GitHub Actions CI green (`51730517202`).
+  - Withheld tools on the final `agent_node` step so unsatisfiable turns never exit silently with `"Done."`, added internal `429`/timeout retries in `GoogleGenaiCaller`, and completed the full **41-intent** live eval rerun (`evals/reports/latest.md`, `gemini-3.1-flash-lite`, cache disabled): **40/41 (97.6%)**, **0 constraint violations**, **`mumbai-high-value` PASS (`tools=4`, `7736 ms`, `order=True`)**, **`3.61` avg tools**, **`p50: 8,252 ms` / `p95: 58,891 ms`**, **`571,283` in / `11,367` out tokens (`~$0.04626 USD`)**.
 - [ ] **Phase 8:** Bonus features *(optional: voice, group orders, weather suggestions)*.
 
 ## Decisions (ADRs)
