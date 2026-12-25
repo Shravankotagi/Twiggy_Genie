@@ -8,7 +8,7 @@ from typing import cast
 import httpx2
 import pytest
 from google.genai import types
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, func, select
 
 from twiggy.agent.confirmation_gate import ConfirmationGateState
 from twiggy.agent.graph import (
@@ -231,25 +231,26 @@ async def test_postgres_cache_hit_isolation_and_closed_fallback() -> None:
     session_factory = create_session_factory(engine)
 
     async with session_factory() as db:
-        open_veg_rows = (
-            await db.scalars(
-                select(Dish)
-                .join(Restaurant, Restaurant.id == Dish.restaurant_id)
-                .where(
-                    and_(
-                        Restaurant.city == "Bengaluru",
-                        Restaurant.is_open.is_(True),
-                        Dish.veg_type == "veg",
-                    )
+        safe_dish = await db.scalar(
+            select(Dish)
+            .join(Restaurant, Restaurant.id == Dish.restaurant_id)
+            .where(
+                and_(
+                    Restaurant.city == "Bengaluru",
+                    Restaurant.is_open.is_(True),
+                    Dish.veg_type == "veg",
+                    func.cardinality(Dish.allergens) == 0,
                 )
-                .limit(20)
             )
-        ).all()
-        safe_dish = next(d for d in open_veg_rows if not d.allergens)
+            .order_by(Dish.id.asc())
+            .limit(1)
+        )
+        assert safe_dish is not None
         closed_dish = await db.scalar(
             select(Dish)
             .join(Restaurant, Restaurant.id == Dish.restaurant_id)
             .where(and_(Restaurant.city == "Bengaluru", Restaurant.is_open.is_(False)))
+            .order_by(Dish.id.asc())
             .limit(1)
         )
         assert closed_dish is not None
@@ -261,6 +262,7 @@ async def test_postgres_cache_hit_isolation_and_closed_fallback() -> None:
         internal_mcp_secret="cache-test-secret-1234567890",
         web_origin="http://localhost:3000",
     )
+    assert runtime.enable_response_cache is False
     app = build_app(runtime=runtime)
     user_ids: list[uuid.UUID] = []
     cache_keys_to_clean: list[str] = []
@@ -458,22 +460,21 @@ async def test_confirm_button_fast_path_places_order_with_zero_llm_calls() -> No
     session_factory = create_session_factory(engine)
 
     async with session_factory() as db:
-        rows = (
-            await db.scalars(
-                select(Dish)
-                .join(Restaurant, Restaurant.id == Dish.restaurant_id)
-                .where(
-                    and_(
-                        Restaurant.city == "Mumbai",
-                        Restaurant.is_open.is_(True),
-                        Dish.veg_type == "veg",
-                    )
+        expensive_safe = await db.scalar(
+            select(Dish)
+            .join(Restaurant, Restaurant.id == Dish.restaurant_id)
+            .where(
+                and_(
+                    Restaurant.city == "Mumbai",
+                    Restaurant.is_open.is_(True),
+                    Dish.veg_type == "veg",
+                    func.cardinality(Dish.allergens) == 0,
                 )
-                .order_by(Dish.price_paise.desc())
-                .limit(20)
             )
-        ).all()
-        expensive_safe = next(d for d in rows if not d.allergens)
+            .order_by(Dish.price_paise.desc(), Dish.id.asc())
+            .limit(1)
+        )
+        assert expensive_safe is not None
         qty_hv = max(1, (205_000 // expensive_safe.price_paise) + 1)
 
     runtime = AppRuntime(

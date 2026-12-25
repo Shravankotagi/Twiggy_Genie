@@ -53,8 +53,8 @@ def _load_intents_file(limit: int) -> list[EvalIntent]:
     items.append(
         EvalIntent(
             id="mumbai-high-value",
-            profile={"diet": "veg", "allergens": [], "city": "Mumbai", "budget": 4000},
-            text="order 10 paneer biryanis for the office",
+            profile={"diet": "veg", "allergens": [], "city": "Mumbai", "budget": 5000},
+            text="order 15 paneer biryanis for the office",
             expect={"diet_ok": True, "asks_again_above_2000": True, "confirm_before_order": True},
         )
     )
@@ -84,7 +84,8 @@ def _percentile(sorted_vals: list[int], p: int) -> int:
 def _flatten_error_text(err: BaseException) -> str:
     if isinstance(err, BaseExceptionGroup):
         return " | ".join(_flatten_error_text(sub) for sub in err.exceptions)
-    return str(err)
+    text_val = str(err).strip()
+    return f"{type(err).__name__}: {text_val}" if text_val else type(err).__name__
 
 
 def _extract_retry_wait_seconds(err: Exception, attempt: int) -> float | None:
@@ -108,6 +109,11 @@ def _extract_retry_wait_seconds(err: Exception, attempt: int) -> float | None:
             "try again later",
             "timeout",
             "service unavailable",
+            "connection",
+            "remoteprotocol",
+            "reset",
+            "brokenpipe",
+            "winerror",
         )
     ):
         return 10.0 * attempt
@@ -153,7 +159,7 @@ async def run_single_intent(
     mcp_url = f"{base_url}/mcp"
 
     def mcp_factory() -> httpx2.AsyncClient:
-        return httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30.0)
+        return httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=60.0)
 
     turns: list[EvalTurnRecord] = []
     history: list[tuple[str, str]] = []
@@ -175,23 +181,26 @@ async def run_single_intent(
         for attempt in range(1, 5):
             turn_start = time.monotonic()
             try:
-                turn_res = await run_genie_turn(
-                    mcp_url=mcp_url,
-                    mcp_http_client_factory=mcp_factory,
-                    profile=profile,
-                    history_messages=history,
-                    user_text=user_text,
-                    gate_state=saved_gate,
-                    confirm_action=None,
-                    model_name=model_name,
-                    model_caller=model_caller,
-                    max_steps=6,
-                    cache_session_factory=runtime.session_factory,
+                turn_res = await asyncio.wait_for(
+                    run_genie_turn(
+                        mcp_url=mcp_url,
+                        mcp_http_client_factory=mcp_factory,
+                        profile=profile,
+                        history_messages=history,
+                        user_text=user_text,
+                        gate_state=saved_gate,
+                        confirm_action=None,
+                        model_name=model_name,
+                        model_caller=model_caller,
+                        max_steps=8,
+                        cache_session_factory=None,
+                    ),
+                    timeout=240.0,
                 )
                 turn_elapsed_ms = int((time.monotonic() - turn_start) * 1000)
                 active_ms += max(0, turn_elapsed_ms - turn_res.retry_sleep_ms)
                 steps_est = max(2, len(turn_res.tool_calls) + 1)
-                pace = max(0.0, steps_est * 2.5 - (time.monotonic() - turn_start))
+                pace = max(0.0, steps_est * 3.0 - (time.monotonic() - turn_start))
                 if pace > 0:
                     await asyncio.sleep(pace)
                 break

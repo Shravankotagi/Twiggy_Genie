@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     WEB_ORIGIN: str = Field(default="http://localhost:3000", min_length=1)
 
     ENFORCE_OPEN_HOURS: bool = False
+    ENABLE_RESPONSE_CACHE: bool = False
     ETA_ROAD_FACTOR: float = Field(default=1.3, gt=0)
     ETA_SPEED_KMH: float = Field(default=20.0, gt=0)
 

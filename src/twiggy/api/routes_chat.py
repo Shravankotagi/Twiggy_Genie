@@ -189,7 +189,15 @@ async def post_chat(
                     recent_orders=recent_orders,
                     current_cart=current_cart,
                     on_event=_emit,
-                    cache_session_factory=None if has_model_override else runtime.session_factory,
+                    cache_session_factory=(
+                        runtime.session_factory
+                        if (
+                            runtime.enable_response_cache
+                            and not runtime.is_prod
+                            and not has_model_override
+                        )
+                        else None
+                    ),
                 )
             finally:
                 await queue.put(None)

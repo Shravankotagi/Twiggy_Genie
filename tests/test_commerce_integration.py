@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, func, select, update
 
 from twiggy.api.deps import AppRuntime
 from twiggy.db import Dish, Order, Restaurant, create_db_engine, create_session_factory
@@ -44,21 +44,21 @@ async def test_commerce_guardrails_confirmations_high_value_and_worker() -> None
             )
             .limit(1)
         )
-        veg_dishes = (
-            await db.scalars(
-                select(Dish)
-                .join(Restaurant, Restaurant.id == Dish.restaurant_id)
-                .where(
-                    and_(
-                        Restaurant.city == "Bengaluru",
-                        Restaurant.is_open.is_(True),
-                        Dish.veg_type == "veg",
-                    )
+        safe_veg_dish = await db.scalar(
+            select(Dish)
+            .join(Restaurant, Restaurant.id == Dish.restaurant_id)
+            .where(
+                and_(
+                    Restaurant.city == "Bengaluru",
+                    Restaurant.is_open.is_(True),
+                    Dish.veg_type == "veg",
+                    func.cardinality(Dish.allergens) == 0,
                 )
-                .limit(20)
             )
-        ).all()
-        safe_veg_dish = next(d for d in veg_dishes if not d.allergens)
+            .order_by(Dish.id.asc())
+            .limit(1)
+        )
+        assert safe_veg_dish is not None
         mumbai_paneer = await db.scalar(
             select(Dish)
             .join(Restaurant, Restaurant.id == Dish.restaurant_id)

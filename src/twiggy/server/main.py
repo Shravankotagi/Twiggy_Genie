@@ -29,6 +29,9 @@ def create_production_app() -> FastAPI:
         internal_mcp_secret=settings.MCP_INTERNAL_TOKEN_SECRET.get_secret_value(),
         web_origin=settings.WEB_ORIGIN,
         is_prod=settings.NODE_ENV == "production",
+        enable_response_cache=(
+            False if settings.NODE_ENV == "production" else settings.ENABLE_RESPONSE_CACHE
+        ),
         llm_provider=settings.LLM_PROVIDER,
         google_api_key=(
             settings.GOOGLE_GENERATIVE_AI_API_KEY.get_secret_value()

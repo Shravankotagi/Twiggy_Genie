@@ -92,18 +92,42 @@ class GoogleGenaiCaller:
         )
         response = None
         slept_s = 0.0
-        for attempt in range(2):
+        for attempt in range(4):
             try:
-                response = await self._client.aio.models.generate_content(
-                    model=model,
-                    contents=cast(list[types.Content | str], contents),
-                    config=config,
+                response = await asyncio.wait_for(
+                    self._client.aio.models.generate_content(
+                        model=model,
+                        contents=cast(list[types.Content | str], contents),
+                        config=config,
+                    ),
+                    timeout=45.0,
                 )
                 break
             except Exception as err:
-                msg = str(err).lower()
-                if attempt == 0 and any(
-                    tok in msg for tok in ("503", "unavailable", "high demand")
+                msg = f"{type(err).__name__}: {err}".lower()
+                if "per day" in msg or "daily" in msg or re.search(r"retry in \d+h", msg):
+                    raise
+                if attempt < 3 and any(
+                    tok in msg
+                    for tok in ("429", "quota exceeded", "rate limit", "resource_exhausted")
+                ):
+                    match = re.search(r"retry in ([0-9]+(?:\.[0-9]+)?)s", msg)
+                    wait_s = (float(match.group(1)) + 2.0) if match else (15.0 * (attempt + 1))
+                    if wait_s > 90.0:
+                        raise
+                    await asyncio.sleep(wait_s)
+                    slept_s += wait_s
+                    continue
+                if attempt < 2 and any(
+                    tok in msg
+                    for tok in (
+                        "503",
+                        "unavailable",
+                        "high demand",
+                        "timeout",
+                        "connection",
+                        "reset",
+                    )
                 ):
                     await asyncio.sleep(2.0)
                     slept_s += 2.0
@@ -632,7 +656,7 @@ async def run_genie_turn(
     confirm_action: ConfirmAction | None,
     model_name: str,
     model_caller: ModelCaller,
-    max_steps: int = 6,
+    max_steps: int = 8,
     recent_orders: list[str] | None = None,
     current_cart: CartView | None = None,
     on_event: Callable[[dict[str, object]], Awaitable[None]] | None = None,
@@ -833,11 +857,14 @@ async def run_genie_turn(
         declarations = [_mcp_tool_to_declaration(t) for t in allowed_tools]
 
         async def agent_node(state: _GenieGraphState) -> dict[str, object]:
+            # On the final allowed step, withhold tools so the model must reply in plain text
+            # instead of terminating with an unresolved tool call and empty "Done." fallback.
+            step_declarations = [] if state["steps"] >= max_steps - 1 else declarations
             step_res = await model_caller.generate(
                 model=model_name,
                 system_instruction=system_instruction,
                 contents=state["contents"],
-                tool_declarations=declarations,
+                tool_declarations=step_declarations,
             )
             next_contents = list(state["contents"])
             if step_res.raw_content is not None:

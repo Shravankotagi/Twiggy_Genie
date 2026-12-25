@@ -7,7 +7,7 @@ from typing import cast
 import pytest
 from google.genai import types
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, func, select
 
 from twiggy.agent.graph import ModelFunctionCall, ModelStepResponse
 from twiggy.api.deps import AppRuntime
@@ -122,21 +122,21 @@ async def test_langgraph_chat_gate_streams_ui_chunks_and_blocks_before_yes() -> 
     engine = create_db_engine(db_url)
     session_factory = create_session_factory(engine)
     async with session_factory() as db:
-        veg_dishes = (
-            await db.scalars(
-                select(Dish)
-                .join(Restaurant, Restaurant.id == Dish.restaurant_id)
-                .where(
-                    and_(
-                        Restaurant.city == "Bengaluru",
-                        Restaurant.is_open.is_(True),
-                        Dish.veg_type == "veg",
-                    )
+        safe_dish = await db.scalar(
+            select(Dish)
+            .join(Restaurant, Restaurant.id == Dish.restaurant_id)
+            .where(
+                and_(
+                    Restaurant.city == "Bengaluru",
+                    Restaurant.is_open.is_(True),
+                    Dish.veg_type == "veg",
+                    func.cardinality(Dish.allergens) == 0,
                 )
-                .limit(20)
             )
-        ).all()
-        safe_dish = next(d for d in veg_dishes if not d.allergens)
+            .order_by(Dish.id.asc())
+            .limit(1)
+        )
+        assert safe_dish is not None
 
     runtime = AppRuntime(
         database_url=db_url,

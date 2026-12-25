@@ -28,6 +28,7 @@ class AppRuntime:
     internal_mcp_secret: str
     web_origin: str
     is_prod: bool = False
+    enable_response_cache: bool = False
     llm_provider: Literal["auto", "groq", "gemini"] = "auto"
     google_api_key: str | None = None
     gemini_model: str = "gemini-3.5-flash-lite"
