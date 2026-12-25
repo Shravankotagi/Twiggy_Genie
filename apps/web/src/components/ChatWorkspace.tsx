@@ -22,6 +22,14 @@ import { DietBadge } from '@/components/FoodBadges';
 import { MarkdownText } from '@/components/MarkdownText';
 import { OrderTracker } from '@/components/OrderTracker';
 import { ToolTrace } from '@/components/ToolTrace';
+import {
+  isSpeechRecognitionSupported,
+  isSpeechSynthesisSupported,
+  speakText,
+  startVoiceRecognition,
+  stopSpeaking,
+  type BrowserSpeechRecognition,
+} from '@/lib/voice';
 
 const STARTER_PROMPTS: readonly { icon: string; label: string; prompt: string }[] = [
   {
@@ -86,9 +94,17 @@ export function ChatWorkspace() {
   const [latestOrder, setLatestOrder] = useState<OrderResponse | null>(null);
   const [inputText, setInputText] = useState('');
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [voiceCaps, setVoiceCaps] = useState({ stt: false, tts: false });
+  const [listening, setListening] = useState(false);
+  const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const threadIdRef = useRef<string | undefined>(undefined);
   const csrfRef = useRef('');
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const lastSpokenMsgIdRef = useRef<string | null>(null);
+  const manualMuteRef = useRef(false);
 
   useEffect(() => {
     csrfRef.current = csrfToken;
@@ -180,12 +196,44 @@ export function ChatWorkspace() {
     void bootstrap();
     return () => {
       clearTimeout(slowTimer);
+      recognitionRef.current?.abort();
+      stopSpeaking();
     };
   }, [router, refreshSidebarState]);
 
   useEffect(() => {
+    setVoiceCaps({
+      stt: isSpeechRecognitionSupported(),
+      tts: isSpeechSynthesisSupported(),
+    });
+  }, []);
+
+  useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, status]);
+
+  useEffect(() => {
+    if (!voiceRepliesEnabled || !voiceCaps.tts || status !== 'ready') {
+      return;
+    }
+    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
+    if (!lastAssistant || lastAssistant.id === lastSpokenMsgIdRef.current) {
+      return;
+    }
+    const text = lastAssistant.parts
+      .filter(isTextUIPart)
+      .map((p) => p.text)
+      .join(' ')
+      .trim();
+    if (!text) {
+      return;
+    }
+    lastSpokenMsgIdRef.current = lastAssistant.id;
+    speakText(text, {
+      onStart: () => setSpeakingMsgId(lastAssistant.id),
+      onEnd: () => setSpeakingMsgId((cur) => (cur === lastAssistant.id ? null : cur)),
+    });
+  }, [messages, status, voiceRepliesEnabled, voiceCaps.tts]);
 
   const handleOrderUpdated = useCallback((updated: OrderResponse) => {
     setLatestOrder(updated);
@@ -206,6 +254,10 @@ export function ChatWorkspace() {
       }
     }
     setSavedTraces(traceMap);
+    const lastOldAssistant = [...data.messages].reverse().find((m) => m.role === 'assistant');
+    lastSpokenMsgIdRef.current = lastOldAssistant?.id ?? null;
+    stopSpeaking();
+    setSpeakingMsgId(null);
     setMessages(data.messages.map(dtoToUiMessage));
   }
 
@@ -213,24 +265,93 @@ export function ChatWorkspace() {
     threadIdRef.current = undefined;
     setActiveThread(null);
     setSavedTraces({});
+    lastSpokenMsgIdRef.current = null;
+    recognitionRef.current?.abort();
+    setListening(false);
+    stopSpeaking();
+    setSpeakingMsgId(null);
     setMessages([]);
   }
 
-  async function sendUserTurn(text: string, confirmAction?: ConfirmAction) {
-    const trimmed = text.trim();
-    if (!trimmed || status === 'streaming' || status === 'submitted') {
+  const sendUserTurn = useCallback(
+    async (text: string, confirmAction?: ConfirmAction) => {
+      const trimmed = text.trim();
+      if (!trimmed || status === 'streaming' || status === 'submitted') {
+        return;
+      }
+      setInputText('');
+      setVoiceNotice(null);
+      stopSpeaking();
+      setSpeakingMsgId(null);
+      await sendMessage(
+        { text: trimmed },
+        {
+          body: {
+            ...(threadIdRef.current ? { threadId: threadIdRef.current } : {}),
+            ...(confirmAction ? { confirmAction } : {}),
+          },
+        },
+      );
+    },
+    [sendMessage, status],
+  );
+
+  function toggleVoiceReplies() {
+    if (!voiceCaps.tts) {
+      setVoiceNotice('Spoken replies are not supported in this browser.');
       return;
     }
-    setInputText('');
-    await sendMessage(
-      { text: trimmed },
-      {
-        body: {
-          ...(threadIdRef.current ? { threadId: threadIdRef.current } : {}),
-          ...(confirmAction ? { confirmAction } : {}),
-        },
+    if (voiceRepliesEnabled) {
+      manualMuteRef.current = true;
+      setVoiceRepliesEnabled(false);
+      stopSpeaking();
+      setSpeakingMsgId(null);
+    } else {
+      manualMuteRef.current = false;
+      setVoiceRepliesEnabled(true);
+      setVoiceNotice(null);
+    }
+  }
+
+  function handleMicToggle() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    if (!voiceCaps.stt) {
+      setVoiceNotice('Voice input requires Chrome or Edge.');
+      return;
+    }
+    stopSpeaking();
+    setSpeakingMsgId(null);
+    setVoiceNotice(null);
+    if (!manualMuteRef.current && voiceCaps.tts) {
+      setVoiceRepliesEnabled(true);
+    }
+    setListening(true);
+    recognitionRef.current = startVoiceRecognition({
+      lang: 'en-IN',
+      onInterim: (transcript) => {
+        setInputText(transcript);
       },
-    );
+      onFinal: (transcript) => {
+        setListening(false);
+        setInputText(transcript);
+        void sendUserTurn(transcript);
+      },
+      onError: (code) => {
+        setListening(false);
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          setVoiceNotice('Microphone permission was blocked. Allow mic access to speak.');
+        } else if (code !== 'aborted' && code !== 'no-speech') {
+          setVoiceNotice(`Voice input issue (${code}). Type your order or retry.`);
+        }
+      },
+      onEnd: () => {
+        setListening(false);
+      },
+    });
   }
 
   async function handleFormSubmit(e: SubmitEvent<HTMLFormElement>) {
@@ -341,6 +462,28 @@ export function ChatWorkspace() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 text-xs sm:gap-2">
+            {voiceCaps.tts && (
+              <button
+                type="button"
+                aria-pressed={voiceRepliesEnabled}
+                onClick={toggleVoiceReplies}
+                title={
+                  voiceRepliesEnabled
+                    ? 'Spoken replies on (click to mute)'
+                    : 'Enable spoken replies'
+                }
+                className={`rounded-xl border px-2.5 py-1.5 font-semibold transition sm:px-3 ${
+                  voiceRepliesEnabled
+                    ? 'border-[#EA4C14] bg-orange-50 text-[#EA4C14]'
+                    : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                <span className="sm:hidden">{voiceRepliesEnabled ? '🔊' : '🔇'}</span>
+                <span className="hidden sm:inline">
+                  {voiceRepliesEnabled ? '🔊 Voice On' : '🔇 Voice Off'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={startNewChat}
@@ -489,6 +632,28 @@ export function ChatWorkspace() {
                           </p>
                         )}
                         <ToolTrace entries={traceEntries} />
+                        {voiceCaps.tts && textContent.trim().length > 0 && !isBusy && (
+                          <div className="mt-2 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (speakingMsgId === msg.id) {
+                                  stopSpeaking();
+                                  setSpeakingMsgId(null);
+                                } else {
+                                  speakText(textContent, {
+                                    onStart: () => setSpeakingMsgId(msg.id),
+                                    onEnd: () =>
+                                      setSpeakingMsgId((cur) => (cur === msg.id ? null : cur)),
+                                  });
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-0.5 text-[11px] font-medium text-stone-600 transition hover:border-stone-300 hover:text-stone-900"
+                            >
+                              {speakingMsgId === msg.id ? '⏹ Stop audio' : '🔊 Listen'}
+                            </button>
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
@@ -555,19 +720,84 @@ export function ChatWorkspace() {
             </div>
           )}
 
+          {(listening || voiceNotice) && (
+            <div
+              className={`flex shrink-0 items-center justify-between border-t px-4 py-1.5 text-xs ${
+                listening
+                  ? 'border-orange-200 bg-orange-50 font-medium text-[#EA4C14]'
+                  : 'border-amber-200 bg-amber-50 text-amber-900'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {listening && (
+                  <span className="inline-block h-2 w-2 animate-ping rounded-full bg-[#EA4C14]" />
+                )}
+                {listening
+                  ? 'Listening… speak your order (e.g. "Spicy veg under 300")'
+                  : voiceNotice}
+              </span>
+              {voiceNotice && !listening && (
+                <button
+                  type="button"
+                  onClick={() => setVoiceNotice(null)}
+                  className="ml-2 font-semibold text-amber-800 hover:underline"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
+
           <form
             onSubmit={(e) => {
               void handleFormSubmit(e);
             }}
             className="flex shrink-0 items-center gap-2 border-t border-stone-200 bg-white p-3"
           >
+            <button
+              type="button"
+              onClick={handleMicToggle}
+              disabled={isBusy}
+              aria-label={listening ? 'Stop listening' : 'Speak your order'}
+              title={
+                listening
+                  ? 'Stop listening'
+                  : voiceCaps.stt
+                    ? 'Order by voice'
+                    : 'Voice input requires Chrome or Edge'
+              }
+              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-sm transition disabled:opacity-45 ${
+                listening
+                  ? 'animate-pulse border-[#EA4C14] bg-[#EA4C14] text-white shadow-sm'
+                  : 'border-stone-300 bg-[#FAFAF8] text-stone-700 hover:border-[#EA4C14] hover:text-[#EA4C14]'
+              }`}
+            >
+              {listening ? (
+                <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 fill-none stroke-current"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" y1="19" x2="12" y2="22" />
+                </svg>
+              )}
+            </button>
             <input
               type="text"
               value={inputText}
               onChange={(e) => {
                 setInputText(e.target.value);
               }}
-              placeholder="Ask Genie what to order or swap…"
+              placeholder={listening ? 'Listening…' : 'Ask Genie what to order or swap…'}
               className="flex-1 rounded-xl border border-stone-300 bg-[#FAFAF8] px-4 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-[#EA4C14] focus:bg-white focus:outline-none"
             />
             {isBusy ? (

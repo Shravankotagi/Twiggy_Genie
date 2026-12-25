@@ -7,7 +7,7 @@ flowchart LR
   Browser["Next.js Browser UI (apps/web)"] -->|"Cookie + CSRF (/api/bff/*, /api/chat)"| Server["Unified Python FastAPI Server (:10000)"]
   Browser -->|"EventSource SSE (/api/orders/{id}/events)"| Server
   MCPClient["External MCP Clients (Inspector / Claude / Evaluator)"] -->|"Bearer Token (Streamable HTTP /mcp)"| Server
-  Server -->|"LangGraph + google-genai (gemini-3.5-flash-lite)"| Gemini["Google Gemini API"]
+  Server -->|"LangGraph + google-genai / GroqCaller"| Gemini["Google Gemini / Groq APIs"]
   Server -->|"/api/* -> src/twiggy/domain"| Domain["src/twiggy/domain (All Business & Safety Rules)"]
   Server -->|"/mcp -> src/twiggy/domain"| Domain
   Server -->|"src/twiggy/worker (FOR UPDATE SKIP LOCKED)"| DB["Postgres (Supabase :5432 / Docker PG 16)"]
@@ -27,9 +27,9 @@ flowchart LR
 | `src/twiggy/domain` | **All business & safety rules**: diet tightening, allergen synonyms, ETA, IST hours, catalog projections (omitting `description`), cart mutex/budget, atomic `confirmations`, chat persistence, auth/tokens, rate limiting. | Pure Python + SQLAlchemy queries; zero FastAPI, MCP, or LLM imports. |
 | `src/twiggy/api` | FastAPI routers (`/api/auth`, `/api/profile`, `/api/tokens`, `/api/eval/token`, `/api/restaurants`, `/api/cart`, `/api/orders`, `/api/orders/{id}/events` SSE, `/api/chat/threads`, `/api/chat`). | Thin Pydantic/auth adapter calling `domain` & `agent`. |
 | `src/twiggy/mcp` | Official Python `mcp` SDK (`MCPServer` stateless Streamable HTTP on `/mcp`), pure-ASGI Bearer + Origin + `x-request-id` middleware, 8 Pydantic tools. | Thin MCP adapter calling `domain` (100% parity with REST API). |
-| `src/twiggy/agent` | `LangGraph` `StateGraph` + `google-genai` (`gemini-3.5-flash-lite`) connecting to `/mcp` via short-lived internal HMAC token, preserving Gemini `thought_signature` parts and enforcing `confirmation_gate.py`. | Never imports `db` tables directly; acts through `/mcp`. |
+| `src/twiggy/agent` | `LangGraph` `StateGraph` + `google-genai` / `GroqCaller` connecting to `/mcp` via short-lived internal HMAC token, preserving Gemini `thought_signature` parts and enforcing `confirmation_gate.py`. | Never imports `db` tables directly; acts through `/mcp`. |
 | `src/twiggy/worker` | `asyncio` polling worker (`FOR UPDATE SKIP LOCKED`) advancing due orders and emitting `pg_notify('order_events', ...)`. | Independent background task started in FastAPI lifespan. |
-| `apps/web` | Standalone Next.js 16 + React 19 UI + `/api/bff/*` & `/api/chat` thin proxy. | Zero database or AI/business logic; talks solely to Python FastAPI. |
+| `apps/web` | Standalone Next.js 16 + React 19 UI (streaming chat, live cards, Web Speech voice input & spoken replies) + `/api/bff/*` & `/api/chat` thin proxy. | Zero database or AI/business logic; talks solely to Python FastAPI. |
 
 ---
 

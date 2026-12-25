@@ -37,7 +37,7 @@
   - Disabled `ENABLE_RESPONSE_CACHE` by default and hard-disabled it when `NODE_ENV=production` (`settings.py`, `main.py`, `routes_chat.py`) and in `evals/run.py`.
   - Fixed 3 fresh-DB fixture queries (`test_chat_agent.py`, `test_commerce_integration.py`, `test_response_cache.py`) to filter `func.cardinality(Dish.allergens) == 0` in SQL instead of `.limit(20)`, passing **36/36** on a fresh migrated & seeded Postgres 17 DB and confirming GitHub Actions CI green (`51730517202`).
   - Withheld tools on the final `agent_node` step so unsatisfiable turns never exit silently with `"Done."`, added internal `429`/timeout retries in `GoogleGenaiCaller`, and completed the full **41-intent** live eval rerun (`evals/reports/latest.md`, `gemini-3.1-flash-lite`, cache disabled): **40/41 (97.6%)**, **0 constraint violations**, **`mumbai-high-value` PASS (`tools=4`, `7736 ms`, `order=True`)**, **`3.61` avg tools**, **`p50: 8,252 ms` / `p95: 58,891 ms`**, **`571,283` in / `11,367` out tokens (`~$0.04626 USD`)**.
-- [ ] **Phase 8:** Bonus features *(optional: voice, group orders, weather suggestions)*.
+- [x] **Phase 8 (Bonus):** Added browser Web Speech voice input (microphone dictation in `en-IN` with live interim transcript & auto-submit) and spoken replies (header toggle `Voice On/Off`, automatic read-aloud of new replies, and per-message `Listen / Stop audio` playback in `apps/web/src/lib/voice.ts` and `ChatWorkspace.tsx`).
 
 ## Decisions (ADRs)
 
