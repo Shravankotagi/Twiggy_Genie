@@ -48,6 +48,7 @@
   - Updated stale README/SPEC facts: pytest count, Next.js `apps/web` UI, official SDK `MCPServer` on `/mcp`, and the Next install hint.
   - Eval intent 1 and the full eval set were not rerun (no `GROQ_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY`); `evals/reports/latest.md` remains **40/41** with intent 1 failing.
   - Search and menu ETA on this branch still use min prep; the max-prep catalog change is on a separate open PR.
+- [x] **Combined main verification (`2026-12-26`):** After PRs #1–#5 merged, isolated local Postgres `REQUIRE_DB_TESTS=1 pytest -ra` collected **45** tests and passed **45/45**.
 
 ## Decisions (ADRs)
 
