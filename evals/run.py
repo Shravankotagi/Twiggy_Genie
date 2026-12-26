@@ -31,6 +31,7 @@ from twiggy.api.deps import AppRuntime
 from twiggy.config import get_settings
 from twiggy.db import Order, create_db_engine, create_session_factory
 from twiggy.domain.auth import authenticate_bearer_token
+from twiggy.domain.cart_service import view_cart
 from twiggy.domain.profile_service import get_profile
 from twiggy.server.app import build_app
 
@@ -181,6 +182,12 @@ async def run_single_intent(
         for attempt in range(1, 5):
             turn_start = time.monotonic()
             try:
+                async with runtime.session_factory() as db_sess:
+                    current_cart = await view_cart(
+                        db_sess,
+                        user_id=auth_ctx.user_id,
+                        config=runtime.domain_config,
+                    )
                 turn_res = await asyncio.wait_for(
                     run_genie_turn(
                         mcp_url=mcp_url,
@@ -193,6 +200,7 @@ async def run_single_intent(
                         model_name=model_name,
                         model_caller=model_caller,
                         max_steps=8,
+                        current_cart=current_cart,
                         cache_session_factory=None,
                     ),
                     timeout=240.0,
