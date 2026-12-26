@@ -45,6 +45,20 @@ async def test_group_ordering_links_safety_and_lifecycle() -> None:
             .order_by(Dish.price_paise.desc())
             .limit(1)
         )
+        assert safe_veg is not None
+        safe_veg_other = await db.scalar(
+            select(Dish)
+            .where(
+                and_(
+                    Dish.restaurant_id == safe_veg.restaurant_id,
+                    Dish.id != safe_veg.id,
+                    Dish.veg_type == "veg",
+                    func.cardinality(Dish.allergens) == 0,
+                )
+            )
+            .order_by(Dish.id.asc())
+            .limit(1)
+        )
         nut_dish = await db.scalar(
             select(Dish)
             .join(Restaurant, Restaurant.id == Dish.restaurant_id)
@@ -76,7 +90,7 @@ async def test_group_ordering_links_safety_and_lifecycle() -> None:
             .where(and_(Restaurant.city == "Mumbai", Restaurant.is_open.is_(True)))
             .limit(1)
         )
-        assert safe_veg is not None
+        assert safe_veg_other is not None
         assert nut_dish is not None
         assert nonveg_dish is not None
         assert closed_dish is not None
@@ -176,18 +190,43 @@ async def test_group_ordering_links_safety_and_lifecycle() -> None:
         assert add_ok.status_code == 200
         assert add_ok.json()["items"][0]["addedByName"] == "Aarav"
 
-        # Host previews basket, then guest Diya edits -> stale confirmation must fail
+        steal_qty = await client.post(
+            f"/api/group-orders/share/{share_token}/items",
+            json={"participantName": "Diya", "dishId": safe_veg.id, "quantity": 2},
+        )
+        assert steal_qty.status_code == 403
+        assert steal_qty.json()["error"]["code"] == "FORBIDDEN"
+        steal_remove = await client.post(
+            f"/api/group-orders/share/{share_token}/items",
+            json={"participantName": "Diya", "dishId": safe_veg.id, "quantity": 0},
+        )
+        assert steal_remove.status_code == 403
+
+        aarav_qty = await client.post(
+            f"/api/group-orders/share/{share_token}/items",
+            json={"participantName": "Aarav", "dishId": safe_veg.id, "quantity": 2},
+        )
+        assert aarav_qty.status_code == 200
+        assert aarav_qty.json()["items"][0]["quantity"] == 2
+        assert aarav_qty.json()["items"][0]["addedByName"] == "Aarav"
+
+        # Host previews basket, then guest Diya adds her own dish -> stale confirmation must fail
         prev1 = await client.post("/api/orders/preview", headers=hdr_host)
         assert prev1.status_code == 200
         stale_conf_id = prev1.json()["confirmationId"]
 
-        qty_high = max(2, (210_000 // safe_veg.price_paise) + 1)
+        qty_high = max(2, (210_000 // safe_veg_other.price_paise) + 1)
         edit_after_preview = await client.post(
             f"/api/group-orders/share/{share_token}/items",
-            json={"participantName": "Diya", "dishId": safe_veg.id, "quantity": qty_high},
+            json={"participantName": "Diya", "dishId": safe_veg_other.id, "quantity": qty_high},
         )
         assert edit_after_preview.status_code == 200
-        assert edit_after_preview.json()["items"][0]["addedByName"] == "Diya"
+        diya_item = next(
+            item
+            for item in edit_after_preview.json()["items"]
+            if item["dishId"] == safe_veg_other.id
+        )
+        assert diya_item["addedByName"] == "Diya"
 
         stale_place = await client.post(
             "/api/orders",

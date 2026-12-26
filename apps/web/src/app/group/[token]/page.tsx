@@ -160,7 +160,11 @@ export default function GroupOrderSharePage() {
   }
 
   const cartQtyMap = new Map(data.cart.items.map((item) => [item.dishId, item.quantity]));
+  const cartOwnerMap = new Map(
+    data.cart.items.map((item) => [item.dishId, (item.addedByName || 'Host').trim()]),
+  );
   const isLocked = data.status !== 'OPEN';
+  const guestName = participantName.trim();
 
   return (
     <div className="min-h-screen bg-[#FAFAF8]">
@@ -207,9 +211,9 @@ export default function GroupOrderSharePage() {
                 Your name on the shared basket
               </label>
               <p className="text-[11px] text-stone-500">
-                Host safety rules ({data.diet}
-                {data.allergens.length > 0 ? `, no ${data.allergens.join('/')}` : ''}) are
-                automatically enforced.
+                Only the host&apos;s diet and allergies apply
+                {data.allergens.length > 0 ? ` (${data.diet}, no ${data.allergens.join('/')})` : ` (${data.diet})`}.
+                Guest preferences are not used.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -282,6 +286,8 @@ export default function GroupOrderSharePage() {
                 <ul className="divide-y divide-stone-100">
                   {data.menu.dishes.map((dish) => {
                     const qty = cartQtyMap.get(dish.id) ?? 0;
+                    const owner = cartOwnerMap.get(dish.id);
+                    const ownedByGuest = Boolean(guestName) && owner === guestName;
                     const busy = busyDishId === dish.id;
                     return (
                       <li
@@ -303,7 +309,7 @@ export default function GroupOrderSharePage() {
                             <span>~{dish.prepMinutes}m prep</span>
                           </div>
                         </div>
-                        {qty > 0 ? (
+                        {qty > 0 && ownedByGuest ? (
                           <div className="flex items-center rounded-lg border border-orange-200 bg-orange-50/70">
                             <button
                               type="button"
@@ -329,6 +335,10 @@ export default function GroupOrderSharePage() {
                               +
                             </button>
                           </div>
+                        ) : qty > 0 ? (
+                          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-600">
+                            {qty}× by {owner}
+                          </span>
                         ) : (
                           <button
                             type="button"

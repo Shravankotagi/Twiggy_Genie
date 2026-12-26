@@ -22,7 +22,7 @@ from twiggy.contracts.group_orders import (
     GroupOrderShareView,
     GroupSessionStatus,
 )
-from twiggy.db.models import GroupOrderSession, Profile
+from twiggy.db.models import Cart, CartItem, GroupOrderSession, Profile
 from twiggy.domain.allergens import CanonicalAllergen
 from twiggy.domain.auth import sha256_hex
 from twiggy.domain.cart_service import _ensure_cart, add_to_cart, view_cart
@@ -265,6 +265,17 @@ async def group_update_item(
     row, _ = await _load_group_session_by_token(
         session, share_token=share_token, require_open_edits=True
     )
+    cart = await session.scalar(select(Cart).where(Cart.user_id == row.host_user_id))
+    if cart is not None:
+        existing = await session.scalar(
+            select(CartItem).where(and_(CartItem.cart_id == cart.id, CartItem.dish_id == dish_id))
+        )
+        if existing is not None and (existing.added_by_name or "").strip() != clean_name:
+            raise DomainError(
+                "FORBIDDEN",
+                "You can only change or remove items you added",
+                403,
+            )
     return await add_to_cart(
         session,
         user_id=row.host_user_id,

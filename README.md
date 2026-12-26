@@ -2,6 +2,8 @@
 
 **Twiggy Genie** is an AI-native food ordering platform across 6 Indian cities (`Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Pune`, `Chennai`) powered by a **100% Python backend & AI stack** (`FastAPI`, `Pydantic v2`, `SQLAlchemy 2.1 Async`, `Alembic`, official `mcp` Python SDK, `LangGraph` + `google-genai`) paired with a standalone `Next.js` browser UI (`apps/web`).
 
+Bonus features on the live UI: browser voice ordering (speech in and spoken replies), group-order share links, and 5 weather / time-of-day suggestion chips.
+
 ---
 
 ## Key Safety Invariants (Enforced in Python Code)
@@ -77,15 +79,13 @@ python -m evals.run
 ```
 
 ### Latest Eval Results (`evals/reports/latest.md`)
-- **Stack / Model:** `FastAPI + MCPServer + LangGraph + google-genai` (`gemini-3.1-flash-lite`, production response cache disabled)
-- **Date:** `2026-12-25T05:37:23.718284+00:00`
-- **Task Success:** `40/41` (`97.6%`) across full batch (`39/40` on `data/intents.json` + **`mumbai-high-value` PASS**) with **`0` constraint violations**
-  - **Honest Failure Note (`#1`):** The last saved report recorded `Satisfiable intent did not complete an order`. That 2026-12-25 run used Turn 2 in `evals/run.py` without `current_cart`; the model guessed a placeholder dish ID and hit `max_steps=8` after `view_cart` instead of `preview_order`. Current `evals/run.py` loads `view_cart` and passes `current_cart` into each eval turn. The last report remains **40/41** with intent 1 failing until a rerun finishes.
-  - **Mumbai `> ₹2,000` Rule (`mumbai-high-value`):** `[mumbai-high-value] PASS | tools=4 | 7736ms | order=True` (`15` paneer biryanis, enforcing 2 explicit confirmations).
-- **Average Tool Calls / Latency (Sleep-Excluded):** `3.61` tools/intent · `p50: 8,252 ms` · `p95: 58,891 ms`
-- **Token Usage:** `571,283` input / `11,367` output (`~$0.04626 USD`)
-- **Targeted Groq Verification (`openai/gpt-oss-120b`):** `[1] PASS | tools=4 | 37448ms | order=True` and `[mumbai-high-value] PASS | tools=4 | 40450ms | order=True`
-- **Rerun:** Intent 1 and the full eval set were not rerun on `2026-12-26` (no `GROQ_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY` in that environment). The last report remains **40/41** with intent 1 failing.
+- **Stack / Model:** `FastAPI + MCPServer + LangGraph + groq` (`openai/gpt-oss-120b`, production response cache disabled)
+- **Date:** `2026-12-26T19:10:45.042948+00:00`
+- **Task Success:** `28/41` (`68.3%`) with **`0` constraint violations**
+- **Intent `#1`:** `PASS | tools=4 | 11305ms | order=True`
+- **Average Tool Calls / Latency (Sleep-Excluded):** `2.9` tools/intent · `p50: 11,291 ms` · `p95: 22,554 ms`
+- **Token Usage:** `520,652` input / `28,391` output (`~$0.04757 USD`)
+- Failures in this run are recorded unchanged in `evals/reports/latest.md`, including Groq fallback/rate-limit errors and two incomplete ordering turns.
 
 ---
 
@@ -122,3 +122,6 @@ Returns `{"token": "twg_live_..."}`. Registered users can also create/revoke per
 - **Pricing:** `total_paise == subtotal_paise` in v1 (zero tax or delivery fees).
 - **Restaurant Hours:** `is_open` always blocks closed restaurants; `Asia/Kolkata` clock checks (`18:00-02:00`) are toggled via `ENFORCE_OPEN_HOURS=false` by default for time-independent tests.
 - **Hosting:** Unified Python server (`Dockerfile` + `render.yaml`) on **Render**, **Supabase Postgres** Session Pooler (`:5432` for IPv4 + `LISTEN/NOTIFY`), and standalone `apps/web` UI on **Vercel**.
+- **Voice:** `apps/web` uses the browser Web Speech API (`en-IN` dictation and spoken replies). Microphone access is limited to this origin.
+- **Group orders:** The host creates a share link from the basket. Guests open `/group/{token}`, add dishes under the **host's** diet and allergies only, and may change or remove only items they added. Only the host can preview, confirm, and place the order.
+- **Weather picks:** Authenticated `GET /api/weather/suggestions` returns city weather from Open-Meteo plus 5 time-of-day suggestion chips.
