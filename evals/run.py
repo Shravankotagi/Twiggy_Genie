@@ -179,15 +179,15 @@ async def run_single_intent(
 
         turn_res = None
         saved_gate = gate_state
+        async with runtime.session_factory() as db_sess:
+            current_cart = await view_cart(
+                db_sess,
+                user_id=auth_ctx.user_id,
+                config=runtime.domain_config,
+            )
         for attempt in range(1, 5):
             turn_start = time.monotonic()
             try:
-                async with runtime.session_factory() as db_sess:
-                    current_cart = await view_cart(
-                        db_sess,
-                        user_id=auth_ctx.user_id,
-                        config=runtime.domain_config,
-                    )
                 turn_res = await asyncio.wait_for(
                     run_genie_turn(
                         mcp_url=mcp_url,
