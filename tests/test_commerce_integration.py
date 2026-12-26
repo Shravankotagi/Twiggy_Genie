@@ -174,31 +174,31 @@ async def test_commerce_guardrails_confirmations_high_value_and_worker() -> None
         assert fake.status_code == 409
 
         # 7. Worker advances order lifecycle PLACED -> ... -> DELIVERED
-        # Clear any unrelated stale timers so worker advances our test order deterministically
-        async with session_factory() as prep_sess:
-            await prep_sess.execute(
-                update(Order)
-                .where(Order.id != uuid.UUID(placed_order_id))
-                .values(next_transition_at=None)
-            )
-            await prep_sess.commit()
+        # Advance only this test order; leave every other order's timer untouched.
+        placed_uuid = uuid.UUID(placed_order_id)
 
-        future = datetime.now(UTC) + timedelta(minutes=2)
+        async def advance_once(expected_status: str) -> None:
+            async with session_factory() as prep_sess:
+                await prep_sess.execute(
+                    update(Order)
+                    .where(Order.id == placed_uuid)
+                    .values(next_transition_at=datetime.now(UTC) - timedelta(days=1))
+                )
+                await prep_sess.commit()
 
-        async def advance_once() -> None:
             for _ in range(20):
                 async with session_factory() as w_sess:
-                    batch = await process_due_order_transitions(
-                        w_sess, transition_delay_ms=0, now_utc=future
+                    await process_due_order_transitions(w_sess, transition_delay_ms=0)
+                async with session_factory() as check_sess:
+                    status = await check_sess.scalar(
+                        select(Order.status).where(Order.id == placed_uuid)
                     )
-                if any(item.order_id == placed_order_id for item in batch):
+                if status == expected_status:
                     return
-                if not batch:
-                    raise AssertionError("Target order had no due transition")
-            raise AssertionError("Target order did not transition within 20 batches")
+            raise AssertionError(f"Target order did not reach {expected_status} within 20 batches")
 
-        await advance_once()  # ACCEPTED
-        await advance_once()  # PREPARING
+        await advance_once("ACCEPTED")
+        await advance_once("PREPARING")
 
         cancel_late = await client.post(
             f"/api/orders/{placed_order_id}/cancel",
@@ -208,8 +208,8 @@ async def test_commerce_guardrails_confirmations_high_value_and_worker() -> None
         assert cancel_late.status_code == 409
         assert cancel_late.json()["error"]["code"] == "ORDER_CANNOT_CANCEL"
 
-        await advance_once()  # OUT_FOR_DELIVERY
-        await advance_once()  # DELIVERED
+        await advance_once("OUT_FOR_DELIVERY")
+        await advance_once("DELIVERED")
 
         tracked = await client.get(f"/api/orders/{placed_order_id}", headers=hdr_a)
         assert tracked.status_code == 200
