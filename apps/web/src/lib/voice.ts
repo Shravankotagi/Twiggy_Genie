@@ -14,6 +14,7 @@ export interface SpeechRecognitionResultListLike {
 }
 
 export interface SpeechRecognitionEventLike {
+  resultIndex?: number;
   results: SpeechRecognitionResultListLike;
 }
 
@@ -30,6 +31,11 @@ export interface BrowserSpeechRecognition {
   onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null;
   onend: (() => void) | null;
   start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+export interface VoiceCaptureController {
   stop: () => void;
   abort: () => void;
 }
@@ -58,16 +64,59 @@ export function isSpeechSynthesisSupported(): boolean {
 }
 
 export function stripMarkdownForSpeech(raw: string): string {
-  return raw
-    .replace(/```[\s\S]*?```/g, ' ')
+  const lines = raw.replace(/```[\s\S]*?```/g, ' ').split(/\r?\n/);
+  const spokenLines: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      continue;
+    }
+    // Skip Markdown table divider lines like |---|---|
+    if (/^\|?[\s:-]+(?:\|[\s:-]+)+\|?$/.test(trimmed)) {
+      continue;
+    }
+    // Convert pipe table rows into natural comma-separated items (skip column header line)
+    if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+      const cells = trimmed
+        .slice(1, -1)
+        .split('|')
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const lower = cells.map((c) => c.toLowerCase());
+      if (
+        lower.includes('dish') &&
+        (lower.includes('qty') || lower.includes('price') || lower.includes('line total'))
+      ) {
+        continue;
+      }
+      if (cells.length >= 2 && /^\d+$/.test(cells[1] ?? '')) {
+        const dish = cells[0];
+        const qty = cells[1];
+        const priceCell = cells.find((c) => c.includes('₹')) ?? cells[2] ?? '';
+        spokenLines.push(`${qty} ${dish}${priceCell ? `, ${priceCell}` : ''}.`);
+      } else if (cells.length > 0) {
+        spokenLines.push(`${cells.join(', ')}.`);
+      }
+      continue;
+    }
+    spokenLines.push(trimmed);
+  }
+
+  return spokenLines
+    .join('. ')
+    .replace(/\|/g, ', ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/^[#>*\-\s]+/gm, '')
+    .replace(/^[#>*•\-\s]+/gm, '')
+    .replace(/\b(\d+)\s*[x×]\s+/gi, '$1 ')
     .replace(/₹\s*([0-9][0-9,]*)/g, 'rupees $1')
-    .replace(/·/g, ',')
+    .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, ' ')
+    .replace(/[·—–]/g, ', ')
     .replace(/\s+/g, ' ')
+    .replace(/([.,])\s*([.,])/g, '$1')
     .trim();
 }
 
@@ -120,72 +169,168 @@ export function speakText(
   return true;
 }
 
+/**
+ * Start continuous speech recognition that stays active across natural pauses
+ * and only stops & submits when the caller invokes `.stop()`.
+ */
 export function startVoiceRecognition(handlers: {
   lang?: string;
   onInterim: (transcript: string) => void;
   onFinal: (transcript: string) => void;
   onError: (code: string) => void;
   onEnd: () => void;
-}): BrowserSpeechRecognition | null {
+}): VoiceCaptureController | null {
   const Ctor = getSpeechRecognitionCtor();
   if (!Ctor) {
     handlers.onError('unsupported');
     return null;
   }
-  const rec = new Ctor();
-  rec.lang = handlers.lang ?? 'en-IN';
-  rec.interimResults = true;
-  rec.continuous = false;
-  rec.maxAlternatives = 1;
 
-  let submitted = false;
-  let latestInterim = '';
-  rec.onresult = (ev) => {
-    let interim = '';
-    let finalText = '';
-    for (let i = 0; i < ev.results.length; i += 1) {
-      const res = ev.results[i];
-      const text = res?.[0]?.transcript ?? '';
-      if (!text) {
-        continue;
-      }
-      if (res?.isFinal) {
-        finalText += `${text} `;
-      } else {
-        interim += `${text} `;
-      }
+  let committedFinal = '';
+  let activeInterim = '';
+  let manualStop = false;
+  let manualAbort = false;
+  let finished = false;
+  let fatalError = false;
+  let activeRec: BrowserSpeechRecognition | null = null;
+  let stopTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const combineTranscript = () =>
+    [committedFinal.trim(), activeInterim.trim()].filter(Boolean).join(' ').trim();
+
+  const finishCapture = () => {
+    if (finished) {
+      return;
     }
-    const cleanFinal = finalText.trim();
-    const cleanInterim = interim.trim();
-    if (cleanFinal && !submitted) {
-      submitted = true;
-      latestInterim = '';
-      handlers.onFinal(cleanFinal);
-    } else if (cleanInterim) {
-      latestInterim = cleanInterim;
-      handlers.onInterim(cleanInterim);
+    finished = true;
+    if (stopTimer) {
+      clearTimeout(stopTimer);
+      stopTimer = null;
     }
-  };
-
-  rec.onerror = (ev) => {
-    handlers.onError(ev.error || 'recognition-error');
-  };
-
-  rec.onend = () => {
-    if (!submitted && latestInterim) {
-      submitted = true;
-      const pending = latestInterim;
-      latestInterim = '';
-      handlers.onFinal(pending);
+    const finalText = combineTranscript();
+    if (!manualAbort && finalText) {
+      handlers.onFinal(finalText);
     }
     handlers.onEnd();
   };
 
-  try {
-    rec.start();
-  } catch {
-    handlers.onError('start-failed');
-    return null;
-  }
-  return rec;
+  const launchInstance = () => {
+    if (manualStop || manualAbort || fatalError) {
+      finishCapture();
+      return;
+    }
+    const rec = new Ctor();
+    activeRec = rec;
+    rec.lang = handlers.lang ?? 'en-IN';
+    rec.interimResults = true;
+    rec.continuous = true;
+    rec.maxAlternatives = 1;
+
+    let sessionFinal = '';
+
+    rec.onresult = (ev) => {
+      let allFinal = '';
+      let interim = '';
+      for (let i = 0; i < ev.results.length; i += 1) {
+        const res = ev.results[i];
+        const text = res?.[0]?.transcript ?? '';
+        if (!text) {
+          continue;
+        }
+        if (res?.isFinal) {
+          allFinal += `${text} `;
+        } else {
+          interim += `${text} `;
+        }
+      }
+      sessionFinal = allFinal.trim();
+      activeInterim = interim.trim();
+      const combined = [committedFinal.trim(), sessionFinal, activeInterim]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+      handlers.onInterim(combined);
+    };
+
+    rec.onerror = (ev) => {
+      const code = ev.error || 'recognition-error';
+      if (
+        code === 'not-allowed' ||
+        code === 'service-not-allowed' ||
+        code === 'audio-capture'
+      ) {
+        fatalError = true;
+        handlers.onError(code);
+        return;
+      }
+      // On pauses Chrome can emit 'no-speech'; keep recording unless user clicked stop
+      if (code !== 'no-speech' && code !== 'aborted') {
+        fatalError = true;
+        handlers.onError(code);
+      }
+    };
+
+    rec.onend = () => {
+      if (sessionFinal) {
+        committedFinal = [committedFinal.trim(), sessionFinal].filter(Boolean).join(' ').trim();
+        sessionFinal = '';
+      }
+      if (manualStop || manualAbort || fatalError) {
+        finishCapture();
+        return;
+      }
+      // Browser auto-ended after a pause while user has NOT clicked Stop -> keep listening seamlessly
+      if (activeInterim) {
+        committedFinal = [committedFinal.trim(), activeInterim].filter(Boolean).join(' ').trim();
+        activeInterim = '';
+      }
+      try {
+        launchInstance();
+      } catch {
+        fatalError = true;
+        handlers.onError('restart-failed');
+        finishCapture();
+      }
+    };
+
+    try {
+      rec.start();
+    } catch {
+      fatalError = true;
+      handlers.onError('start-failed');
+      finishCapture();
+    }
+  };
+
+  launchInstance();
+
+  return {
+    stop: () => {
+      if (manualStop || manualAbort) {
+        return;
+      }
+      manualStop = true;
+      if (activeRec) {
+        try {
+          activeRec.stop();
+        } catch {
+          finishCapture();
+        }
+      }
+      stopTimer = setTimeout(() => {
+        finishCapture();
+      }, 350);
+    },
+    abort: () => {
+      manualAbort = true;
+      if (activeRec) {
+        try {
+          activeRec.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }
+      finishCapture();
+    },
+  };
 }

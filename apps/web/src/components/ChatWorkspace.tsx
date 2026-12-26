@@ -32,7 +32,7 @@ import {
   speakText,
   startVoiceRecognition,
   stopSpeaking,
-  type BrowserSpeechRecognition,
+  type VoiceCaptureController,
 } from '@/lib/voice';
 
 const STARTER_PROMPTS: readonly { icon: string; label: string; prompt: string }[] = [
@@ -113,12 +113,14 @@ export function ChatWorkspace() {
   const threadIdRef = useRef<string | undefined>(undefined);
   const csrfRef = useRef('');
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const recognitionRef = useRef<VoiceCaptureController | null>(null);
   const lastSpokenMsgIdRef = useRef<string | null>(null);
   const manualMuteRef = useRef(false);
   const cartRef = useRef<CartView | null>(null);
   const lastConfirmedCartRef = useRef<CartView | null>(null);
   const cartSeqRef = useRef(0);
+  const cartInFlightRef = useRef(0);
+  const pendingQtyByDishRef = useRef<Map<string, number>>(new Map());
   const cartQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
@@ -136,7 +138,7 @@ export function ChatWorkspace() {
       fetch('/api/bff/chat/threads'),
       fetch('/api/bff/group-orders/active'),
     ]);
-    if (cartRes.ok) {
+    if (cartRes.ok && cartInFlightRef.current === 0) {
       const freshCart = (await cartRes.json()) as CartView;
       lastConfirmedCartRef.current = freshCart;
       cartRef.current = freshCart;
@@ -281,16 +283,19 @@ export function ChatWorkspace() {
       return;
     }
     const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) {
+      if ((typeof document !== 'undefined' && document.hidden) || cartInFlightRef.current > 0) {
         return;
       }
       const pollSeq = cartSeqRef.current;
+      const baseVersion = cartRef.current?.version ?? 0;
       void fetch('/api/bff/cart').then(async (res) => {
-        if (res.ok && pollSeq === cartSeqRef.current) {
+        if (res.ok && cartInFlightRef.current === 0 && pollSeq === cartSeqRef.current) {
           const latest = (await res.json()) as CartView;
-          lastConfirmedCartRef.current = latest;
-          cartRef.current = latest;
-          setCart(latest);
+          if (latest.version >= baseVersion) {
+            lastConfirmedCartRef.current = latest;
+            cartRef.current = latest;
+            setCart(latest);
+          }
         }
       });
     }, 5000);
@@ -378,7 +383,6 @@ export function ChatWorkspace() {
   function handleMicToggle() {
     if (listening) {
       recognitionRef.current?.stop();
-      setListening(false);
       return;
     }
     if (!voiceCaps.stt) {
@@ -484,6 +488,8 @@ export function ChatWorkspace() {
   async function handleUpdateQty(dishId: string, quantity: number) {
     setCartError(null);
     const seq = ++cartSeqRef.current;
+    cartInFlightRef.current += 1;
+    pendingQtyByDishRef.current.set(dishId, seq);
     const prevSnapshot = cartRef.current;
     const optimistic = applyOptimisticCartQty(prevSnapshot, dishId, quantity);
     const isBrandNewAdd = optimistic === null && quantity > 0;
@@ -502,6 +508,9 @@ export function ChatWorkspace() {
 
     const task = cartQueueRef.current.then(async () => {
       try {
+        if (pendingQtyByDishRef.current.get(dishId) !== seq) {
+          return;
+        }
         const res = await fetch('/api/bff/cart/items', {
           method: 'POST',
           headers: {
@@ -534,6 +543,7 @@ export function ChatWorkspace() {
           setCartError('Could not reach server to update basket. Please retry.');
         }
       } finally {
+        cartInFlightRef.current = Math.max(0, cartInFlightRef.current - 1);
         if (isBrandNewAdd && seq === cartSeqRef.current) {
           setCartBusy(false);
         }
@@ -546,6 +556,8 @@ export function ChatWorkspace() {
   async function handleClearCart() {
     setCartError(null);
     const seq = ++cartSeqRef.current;
+    cartInFlightRef.current += 1;
+    pendingQtyByDishRef.current.clear();
     const prevSnapshot = cartRef.current;
     if (prevSnapshot) {
       const emptyCart: CartView = {
@@ -596,6 +608,8 @@ export function ChatWorkspace() {
           setCart(safeSnapshot);
           setCartError('Could not clear basket. Please retry.');
         }
+      } finally {
+        cartInFlightRef.current = Math.max(0, cartInFlightRef.current - 1);
       }
     });
     cartQueueRef.current = task;
@@ -1115,7 +1129,7 @@ export function ChatWorkspace() {
                   <span className="inline-block h-2 w-2 animate-ping rounded-full bg-[#EA4C14]" />
                 )}
                 {listening
-                  ? 'Listening… speak your order (e.g. "Spicy veg under 300")'
+                  ? 'Recording… pause anytime — click the mic button again when done'
                   : voiceNotice}
               </span>
               {voiceNotice && !listening && (

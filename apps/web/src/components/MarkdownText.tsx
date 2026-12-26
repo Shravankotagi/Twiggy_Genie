@@ -46,11 +46,27 @@ function renderInline(line: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-/** XSS-safe Markdown renderer for Genie prose (bold, italic, inline code, headings, lists). */
+function parseTableCells(row: string): string[] {
+  const trimmed = row.trim();
+  const stripped = trimmed.replace(/^\|/, '').replace(/\|$/, '');
+  return stripped.split('|').map((cell) => cell.trim());
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  return /^\s*\|?[\s:-]+(?:\|[\s:-]+)+\|?\s*$/.test(line);
+}
+
+function isTableRowLine(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.includes('|') && trimmed.startsWith('|') && trimmed.endsWith('|');
+}
+
+/** XSS-safe Markdown renderer for Genie prose (tables, bold, italic, inline code, headings, lists). */
 export function MarkdownText({ content }: { content: string }) {
   const lines = content.split(/\r?\n/);
   const blocks: ReactNode[] = [];
   let listItems: { ordered: boolean; text: string }[] = [];
+  let tableRows: string[][] = [];
 
   const flushList = (idx: number) => {
     const first = listItems[0];
@@ -74,8 +90,57 @@ export function MarkdownText({ content }: { content: string }) {
     listItems = [];
   };
 
+  const flushTable = (idx: number) => {
+    if (tableRows.length === 0) {
+      return;
+    }
+    const header = tableRows[0];
+    const body = tableRows.slice(1);
+    blocks.push(
+      <div
+        key={`tbl-${idx}`}
+        className="my-2 overflow-x-auto rounded-xl border border-stone-200 bg-white"
+      >
+        <table className="w-full border-collapse text-left text-xs">
+          {header && (
+            <thead className="border-b border-stone-200 bg-stone-50 text-[11px] font-bold text-stone-600">
+              <tr>
+                {header.map((cell, ci) => (
+                  <th key={`th-${idx}-${ci}`} className="px-3 py-2 whitespace-nowrap">
+                    {renderInline(cell, `th-${idx}-${ci}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+          )}
+          <tbody className="divide-y divide-stone-100 text-stone-800">
+            {body.map((row, ri) => (
+              <tr key={`tr-${idx}-${ri}`}>
+                {row.map((cell, ci) => (
+                  <td key={`td-${idx}-${ri}-${ci}`} className="px-3 py-2 tabular-nums">
+                    {renderInline(cell, `td-${idx}-${ri}-${ci}`)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>,
+    );
+    tableRows = [];
+  };
+
   lines.forEach((rawLine, idx) => {
     const trimmed = rawLine.trim();
+    if (isTableRowLine(trimmed)) {
+      flushList(idx);
+      if (!isTableSeparatorLine(trimmed)) {
+        tableRows.push(parseTableCells(trimmed));
+      }
+      return;
+    }
+    flushTable(idx);
+
     const bulletMatch = /^[-*•]\s+(.*)$/.exec(trimmed);
     const orderedMatch = /^\d+\.\s+(.*)$/.exec(trimmed);
     const headingMatch = /^#{1,3}\s+(.*)$/.exec(trimmed);
@@ -114,6 +179,7 @@ export function MarkdownText({ content }: { content: string }) {
     );
   });
 
+  flushTable(lines.length);
   flushList(lines.length);
   return <div className="space-y-1.5 text-[14px] text-stone-800">{blocks}</div>;
 }
