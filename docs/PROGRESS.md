@@ -47,7 +47,7 @@
   - Added `tests/test_guardrails_unit.py::test_enforced_overnight_hours_with_frozen_utc`: with `enforce_open_hours=True` and frozen UTC times, an overnight `18:00-02:00` restaurant is open at 01:30 IST and closed at 10:00 IST; `is_open=false` still blocks either way. Isolated local Postgres run: **42/42** `pytest -ra` (`REQUIRE_DB_TESTS=1`).
   - Updated stale README/SPEC facts: pytest count, Next.js `apps/web` UI, official SDK `MCPServer` on `/mcp`, and the Next install hint.
   - Eval intent 1 and the full eval set were not rerun (no `GROQ_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY`); `evals/reports/latest.md` remains **40/41** with intent 1 failing.
-  - Search and menu ETA on this branch still use min prep; the max-prep catalog change is on a separate open PR.
+  - Search and menu ETA in `src/twiggy/domain/catalog_service.py` use max prep plus travel.
 - [x] **Combined main verification (`2026-12-26`):** After PRs #1–#5 merged, isolated local Postgres `REQUIRE_DB_TESTS=1 pytest -ra` collected **45** tests and passed **45/45**.
 
 ## Decisions (ADRs)
@@ -56,3 +56,4 @@
 - [ADR 002](adr/002-mcp-v2-stateless-http.md): Stateless Streamable HTTP `/mcp`.
 - [ADR 003](adr/003-genie-server-confirmation-gate.md): Server-side confirmation gate & short-lived internal MCP tokens.
 - [ADR 004](adr/004-python-stack-migration.md): 100% Python backend, MCP server, worker, LangGraph + `google-genai` Genie agent, and eval harness (`src/twiggy/`), paired with standalone `apps/web` Next.js browser UI.
+- [ADR 005](adr/005-search-menu-eta-max-prep.md): Search and menu ETA use max prep plus travel.
