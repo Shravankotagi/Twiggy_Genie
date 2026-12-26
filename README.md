@@ -67,7 +67,7 @@ mypy src tests evals
 pnpm --dir apps/web typecheck
 pnpm --dir apps/web build
 
-# Full Python unit + Postgres integration + /mcp E2E + LangGraph + adversarial security suite (42 tests)
+# Full Python unit + Postgres integration + /mcp E2E + LangGraph + adversarial security suite (45 tests)
 export TEST_DATABASE_URL="$DATABASE_URL"   # PowerShell: $env:TEST_DATABASE_URL = $env:DATABASE_URL
 export REQUIRE_DB_TESTS=1                  # Fail CI/runs if any safety or DB test skips
 pytest -ra
