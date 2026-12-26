@@ -2,19 +2,19 @@
 
 ## 1. Goals
 
-Correct and safe first, then scalable. Modular 100% Python architecture with clean package boundaries, deployed leanly: one unified FastAPI ASGI process serving the Genie Web UI (Jinja2 + HTMX + SSE), `/api/*`, `/mcp` (Streamable HTTP), and the `asyncio` order simulator worker backed by Supabase Postgres (`:5432`). Internal module boundaries (`domain`, `db`, `contracts`, `api`, `mcp`, `worker`, `agent`, `web`) remain decoupled so `/api`, `/mcp`, and `/worker` can be split into separate services later without domain rewrites.
+Correct and safe first, then scalable. Modular 100% Python architecture with clean package boundaries, deployed leanly: one unified FastAPI ASGI process serving `/api/*`, `/mcp` (Streamable HTTP), and the `asyncio` order simulator worker backed by Supabase Postgres (`:5432`), paired with the Next.js browser UI in `apps/web`. Internal module boundaries (`domain`, `db`, `contracts`, `api`, `mcp`, `worker`, `agent`, `server`) remain decoupled so `/api`, `/mcp`, and `/worker` can be split into separate services later without domain rewrites.
 
 ## 2. Architecture
 
 ```
-Browser ── FastAPI + Jinja2 + HTMX + SSE (Genie streaming chat, tool trace, cart, live tracker)
+Browser ── Next.js apps/web (Genie streaming chat, tool trace, cart, live tracker)
+                     │ Cookie + CSRF via /api/bff/* and /api/chat
                      │ LangGraph + google-genai (short-lived HMAC MCP token, server-side only)
 Claude / Cursor ─────┤ MCP client (Streamable HTTP Bearer token -> /mcp)
                      ▼
         Unified Python Server (FastAPI + Uvicorn, single public Render origin in v1)
-        ├── /mcp        Official MCP Python SDK (FastMCP, stateless_http=True)
+        ├── /mcp        Official MCP Python SDK (MCPServer, stateless_http=True)
         ├── /api/*      Commerce REST API + SSE (/api/orders/{id}/events)
-        ├── /           Genie UI pages (/login, /signup, /settings, /)
         └── Worker loop Async order simulator (Postgres FOR UPDATE SKIP LOCKED + NOTIFY)
                      ▼
               src/twiggy/domain (all business & safety rules)
@@ -22,26 +22,26 @@ Claude / Cursor ─────┤ MCP client (Streamable HTTP Bearer token -> /
                   Postgres (Supabase :5432 / local Docker PG 16 + LISTEN/NOTIFY)
 ```
 
-Repository layout: `src/twiggy/{config,contracts,db,domain,api,mcp,worker,agent,web,server}`, `alembic/`, `tests/`, `evals/`, `infra/`.
+Repository layout: `src/twiggy/{config,contracts,db,domain,api,mcp,worker,agent,server}`, `apps/web`, `alembic/`, `tests/`, `evals/`, `infra/`.
 Deferred to post-MVP ("later"): splitting `api`, `mcp`, and `worker` into independent services, adding Redis (for multi-instance rate limiting and pub/sub fan-out), load testing (`locust`/`k6`), and automated backup restore drills.
 
 ## 3. Stack (100% Python)
 
 - **Runtime & Tooling:** Python 3.12+ (Docker `python:3.12-slim` on Render; compatible with Python 3.14 locally), `pyproject.toml`, `ruff` (lint + format), `mypy --strict`, `pytest` + `pytest-asyncio` + `httpx`.
-- **Web & REST API:** `FastAPI` (`>=0.165`) + `Uvicorn` (`uvicorn[standard]`), `Jinja2`, `HTMX` + `Tailwind CDN` + browser `EventSource` SSE for streaming Genie UI, tool trace, cart, and order tracking.
+- **Web & REST API:** `FastAPI` (`>=0.165`) + `Uvicorn` (`uvicorn[standard]`) for `/api/*` and SSE; Next.js `apps/web` is the browser UI for streaming Genie chat, tool trace, cart, and order tracking.
 - **Validation & Config:** `Pydantic` v2 (`>=2.14`) + `pydantic-settings`.
 - **DB & Migrations:** `SQLAlchemy` 2.1 (`asyncio`) + `asyncpg` (`>=0.32`) + `psycopg[binary]` + `Alembic` (`>=1.20`) on Supabase Session Pooler (`:5432`) / Docker Postgres 16.
-- **MCP:** Official Python `mcp` SDK (`FastMCP(..., stateless_http=True, json_response=True)` mounted at `/mcp` with `mcp.streamable_http_app()` and `mcp.session_manager.run()` in FastAPI lifespan), verified against MCP Inspector and `mcp.client.streamable_http`.
+- **MCP:** Official Python `mcp` SDK (`MCPServer` with `streamable_http_app(stateless_http=True, json_response=True)` mounted at `/mcp` and `mcp.session_manager.run()` in FastAPI lifespan), verified against MCP Inspector and `mcp.client.streamable_http`.
 - **Agent & LLM:** `LangGraph` (`>=1.3`) + official `google-genai` (`>=3.12`) calling `gemini-3.5-flash-lite` (provider/model configurable via env vars).
 - **Security:** `argon2-cffi` password hashing, `itsdangerous` / `hmac` signed cookies & short-lived internal MCP tokens, CSRF double-submit / session-bound token check, Origin check on `/mcp`.
-- **Hosting:** Single **Render** Docker web service (`python:3.12-slim`, binding `0.0.0.0:$PORT`) + **Supabase** Postgres (`:5432`).
+- **Hosting:** Single **Render** Docker web service (`python:3.12-slim`, binding `0.0.0.0:$PORT`) + Next.js `apps/web` on **Vercel** + **Supabase** Postgres (`:5432`).
 
 ## 4. Client side vs server side
 
-| Concern                                   | Browser (HTML/HTMX) | Server (FastAPI + LangGraph)                              |
-| ----------------------------------------- | ------------------- | --------------------------------------------------------- |
+| Concern                                   | Browser (Next.js `apps/web`) | Server (FastAPI + LangGraph)                         |
+| ----------------------------------------- | ---------------------------- | ---------------------------------------------------- |
 | Chat input, streaming display, tool trace | Displays SSE fragments | Executes LangGraph + streams response + tool trace       |
-| Cart panel                                | Displays HTMX partial | Owns the data in Postgres                                |
+| Cart panel                                | Displays cart UI | Owns the data in Postgres                                |
 | LLM calls and keys                        | Never               | Genie server service (`google-genai`)                     |
 | MCP token                                 | Never               | Short-lived server-issued user-scoped token, server only  |
 | Prices, totals, ETA                       | Display only        | Computes in `src/twiggy/domain`                           |
@@ -57,7 +57,7 @@ Keep dataset IDs (`R001`–`R120`, `D0001`–`D3000`). Seeding is idempotent.
 
 ## 6. Auth
 
-- Web: email + password (`argon2-cffi`), `httpOnly` `Secure` (prod) `SameSite=Lax` cookie + CSRF token verified on state-changing web/HTMX requests.
+- Web: email + password (`argon2-cffi`), `httpOnly` `Secure` (prod) `SameSite=Lax` cookie + CSRF token verified on state-changing Next.js BFF requests.
 - Genie agent → `/mcp`: because `api_tokens` stores only SHA-256 hashes, Genie's server issues a short-lived HMAC-SHA256 user-scoped token (`exp=5m`, bound to authenticated `user_id`) for server-to-`/mcp` calls. Never exposed to the browser.
 - External MCP clients (Claude / Cursor / evals / Inspector): opaque bearer token (`twg_live_...`), stored SHA-256 hashed in `api_tokens`, revocable, expiring. Users create/revoke tokens in `/settings`.
 - `POST /api/eval/token`: accepts `{diet, allergens, city, budget?}`; creates a fresh isolated `is_test=True` user with city centroid coordinates + profile and returns `{"token"}`. Rate-limited.
@@ -77,7 +77,7 @@ Keep dataset IDs (`R001`–`R120`, `D0001`–`D3000`). Seeding is idempotent.
 
 ## 8. MCP tools
 
-All 8 tools use **Pydantic v2** input/output schemas via `FastMCP`, stable error codes (`ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `RESTAURANT_CLOSED`, `CONFIRMATION_INVALID`, `HIGH_VALUE_UNCONFIRMED`, `BUDGET_EXCEEDED`, `NOT_FOUND`), and delegate exclusively to `src/twiggy/domain`:
+All 8 tools use **Pydantic v2** input/output schemas via official SDK `MCPServer` on `/mcp`, stable error codes (`ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `RESTAURANT_CLOSED`, `CONFIRMATION_INVALID`, `HIGH_VALUE_UNCONFIRMED`, `BUDGET_EXCEEDED`, `NOT_FOUND`), and delegate exclusively to `src/twiggy/domain`:
 
 | Tool | Notes |
 | --- | --- |

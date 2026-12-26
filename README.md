@@ -51,6 +51,7 @@ uvicorn twiggy.server.main:app --host 0.0.0.0 --port 10000 --reload
 # Terminal 2: Standalone Next.js Browser UI (port 3000)
 pnpm --dir apps/web dev
 ```
+If Next cannot start, run `pnpm --dir apps/web install` and retry `pnpm --dir apps/web dev`.
 
 ---
 
@@ -66,7 +67,7 @@ mypy src tests evals
 pnpm --dir apps/web typecheck
 pnpm --dir apps/web build
 
-# Full Python unit + Postgres integration + /mcp E2E + LangGraph + adversarial security suite (36 tests)
+# Full Python unit + Postgres integration + /mcp E2E + LangGraph + adversarial security suite (42 tests)
 export TEST_DATABASE_URL="$DATABASE_URL"   # PowerShell: $env:TEST_DATABASE_URL = $env:DATABASE_URL
 export REQUIRE_DB_TESTS=1                  # Fail CI/runs if any safety or DB test skips
 pytest -ra
@@ -84,6 +85,7 @@ python -m evals.run
 - **Average Tool Calls / Latency (Sleep-Excluded):** `3.61` tools/intent · `p50: 8,252 ms` · `p95: 58,891 ms`
 - **Token Usage:** `571,283` input / `11,367` output (`~$0.04626 USD`)
 - **Targeted Groq Verification (`openai/gpt-oss-120b`):** `[1] PASS | tools=4 | 37448ms | order=True` and `[mumbai-high-value] PASS | tools=4 | 40450ms | order=True`
+- **Rerun:** Intent 1 and the full eval set were not rerun on `2026-12-26` (no `GROQ_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY` in that environment). The last report remains **40/41** with intent 1 failing.
 
 ---
 
