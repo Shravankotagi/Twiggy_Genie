@@ -53,3 +53,40 @@ def test_eta_and_overnight_ist_hours() -> None:
         )
         is False
     )
+
+
+def test_enforced_overnight_hours_with_frozen_utc() -> None:
+    # 20:00 UTC = 01:30 IST; 04:30 UTC = 10:00 IST
+    dt_0130_ist = datetime(2026, 12, 23, 20, 0, tzinfo=UTC)
+    dt_1000_ist = datetime(2026, 12, 23, 4, 30, tzinfo=UTC)
+
+    assert (
+        is_restaurant_open_now(
+            is_open=True,
+            open_hours="18:00-02:00",
+            enforce_open_hours=True,
+            now_utc=dt_0130_ist,
+        )
+        is True
+    )
+    assert (
+        is_restaurant_open_now(
+            is_open=True,
+            open_hours="18:00-02:00",
+            enforce_open_hours=True,
+            now_utc=dt_1000_ist,
+        )
+        is False
+    )
+
+    for now_utc in (dt_0130_ist, dt_1000_ist):
+        for enforce_open_hours in (True, False):
+            assert (
+                is_restaurant_open_now(
+                    is_open=False,
+                    open_hours="18:00-02:00",
+                    enforce_open_hours=enforce_open_hours,
+                    now_utc=now_utc,
+                )
+                is False
+            )

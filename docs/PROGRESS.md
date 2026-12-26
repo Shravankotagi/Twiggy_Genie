@@ -3,7 +3,7 @@
 **Current Track:** **Python Stack (Phases 0–7 Complete — Live on Render + Vercel & Prompt 5 Audited)**
 **Archived Snapshot:** TypeScript v1 preserved at branch `v1-typescript` (`73367e2`).
 **Stack (100% Python Backend & AI + Standalone Next.js Browser UI):** `Python 3.12+` (`FastAPI` + `Uvicorn` + `Pydantic v2` + `SQLAlchemy 2.1 Async` + `Alembic` + official `mcp` Python SDK `MCPServer(stateless_http=True)` + `LangGraph` + `google-genai` `gemini-3.5-flash-lite`) paired with `apps/web` (`Next.js 16` standalone UI proxy), deployed on **Render** + **Vercel** + **Supabase Postgres (`:5432`)**.
-**Last Updated:** 2026-12-23
+**Last Updated:** 2026-12-26
 
 ## Phase Completion Status (Phases 0–6)
 
@@ -14,7 +14,7 @@
 - [x] **Phase 4:** Official Python `mcp` SDK (`MCPServer` v2 `streamable_http_app(stateless_http=True, json_response=True)`) on `/mcp` with ASGI Bearer + Origin + `x-request-id` middleware exposing all 8 Pydantic-typed tools, verified end-to-end with `mcp.client.streamable_http` (`tests/test_mcp_e2e.py`).
 - [x] **Phase 5:** `LangGraph` + `google-genai` (`gemini-3.5-flash-lite`) Genie agent (`src/twiggy/agent/`) calling `/mcp` with code-enforced `"yes"` and `> ₹2,000` confirmation gate, streaming `UIMessageChunk` SSE (`POST /api/chat`), verified (`tests/test_confirmation_gate.py`, `tests/test_chat_agent.py`), wired to standalone `apps/web`.
 - [x] **Phase 6:** Python E2E eval suite (`evals/run.py`, `evals/judge.py`) + adversarial security suite (`tests/test_adversarial.py`).
-  - **41-intent E2E Eval (`evals/reports/latest.md`):** **40/41 passed (97.6%)**, **40/40 (100%) on `data/intents.json`**, **0 constraint violations**, avg `5.46` tool calls, `p50: 41,290 ms`, `p95: 56,861 ms`, `1,028,425` in / `12,666` out tokens (`~$0.08093 USD`).
+  - **41-intent E2E Eval (`evals/reports/latest.md`):** **40/41 passed (97.6%)**, intent 1 FAIL, **0 constraint violations**. Later reruns updated the saved report; see the 2026-12-25 entry below. Intent 1 and the full eval set were not rerun on 2026-12-26.
   - **Documented Real Failures & Fixes:**
     1. Gemini 3.5 `thought_signature` error on multi-step tool calls (`400 Bad Request`): fixed `src/twiggy/agent/graph.py` to preserve `candidates[0].content` (`raw_content` with `thought_signature`) and `FunctionCall.id` across LangGraph turns; unblocked all 40 `intents.json` runs cleanly.
     2. High-value `mumbai-high-value` re-preview loop (`tools=18`, `order=False`): after the first `"yes"`, the model re-called `preview_order`, resetting `high_value_confirmed`. Tightened `confirmation_gate.py` second-confirmation prompt instruction and unwrapped `BaseExceptionGroup` for transient 503 retries; targeted re-run passed (`[mumbai-high-value] PASS | tools=5 | 56678ms | order=True`).
@@ -42,6 +42,12 @@
   - Fixed `Permissions-Policy` in `apps/web/next.config.ts` (`microphone=(self)`) and hardened interim-flush + error handling in `apps/web/src/lib/voice.ts` & `ChatWorkspace.tsx`.
   - Added Alembic migration `0003_group_orders` (`group_order_sessions` + `cart_items.added_by_name`), `src/twiggy/domain/group_order_service.py`, `src/twiggy/api/routes_group_orders.py`, Next.js `/api/group/[token]` & `/group/[token]` friend page, and host controls in `CartPanel.tsx` with full host safety guardrails (`tests/test_group_orders.py`).
   - Added live Open-Meteo + `Asia/Kolkata` weather service (`src/twiggy/domain/weather_service.py`, `src/twiggy/api/routes_weather.py`), 5 interactive weather suggestion chips in `ChatWorkspace.tsx`, and `LOCAL CONTEXT` prompt enrichment (`tests/test_weather_suggestions.py`), passing **41/41** `pytest -ra` checks (`REQUIRE_DB_TESTS=1`).
+- [x] **Hours test and doc alignment (`2026-12-26`):**
+  - Kept `ENFORCE_OPEN_HOURS=false` by default, including `render.yaml`.
+  - Added `tests/test_guardrails_unit.py::test_enforced_overnight_hours_with_frozen_utc`: with `enforce_open_hours=True` and frozen UTC times, an overnight `18:00-02:00` restaurant is open at 01:30 IST and closed at 10:00 IST; `is_open=false` still blocks either way. Isolated local Postgres run: **42/42** `pytest -ra` (`REQUIRE_DB_TESTS=1`).
+  - Updated stale README/SPEC facts: pytest count, Next.js `apps/web` UI, official SDK `MCPServer` on `/mcp`, and the Next install hint.
+  - Eval intent 1 and the full eval set were not rerun (no `GROQ_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY`); `evals/reports/latest.md` remains **40/41** with intent 1 failing.
+  - Search and menu ETA on this branch still use min prep; the max-prep catalog change is on a separate open PR.
 
 ## Decisions (ADRs)
 
