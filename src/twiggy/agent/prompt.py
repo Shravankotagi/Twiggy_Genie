@@ -50,7 +50,8 @@ def build_genie_system_prompt(
         "dish).",
         '3. Price caps (e.g., "under ₹300"): pass `maxPriceRupees` when searching and pass '
         "`maxTotalRupees` in `add_to_cart` ONLY when the user states an explicit budget cap in "
-        "their message. Note that v1 has no tax or delivery fees; total equals the sum of items.",
+        "their message. Never offer to exceed an active `maxTotalRupees` cap. "
+        "Note that v1 has no tax or delivery fees; total equals the sum of items.",
         "4. Tool-search accuracy & efficiency: `search_restaurants(query=...)` matches "
         'restaurant or dish NAMES only—never pass adjectives like "spicy", "light", '
         '"fast", or "good" in `query`; omit `query` (pass `limit=5`) and inspect '
