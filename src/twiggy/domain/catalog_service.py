@@ -150,9 +150,9 @@ async def search_restaurants(
         if not matching_safe:
             continue
 
-        min_prep = min(d.prep_minutes for d in matching_safe)
+        max_prep = max(d.prep_minutes for d in matching_safe)
         eta_minutes = calculate_eta_minutes(
-            prep_minutes=min_prep,
+            prep_minutes=max_prep,
             user_lat=profile.lat,
             user_lng=profile.lng,
             restaurant_lat=r.lat,
@@ -252,9 +252,9 @@ async def get_menu(
     ]
     filtered.sort(key=lambda d: (-d.rating, d.price_paise, d.id))
 
-    min_prep = min((d.prep_minutes for d in filtered or safe_dishes), default=15)
+    max_prep = max((d.prep_minutes for d in filtered or safe_dishes), default=15)
     eta_minutes = calculate_eta_minutes(
-        prep_minutes=min_prep,
+        prep_minutes=max_prep,
         user_lat=profile.lat,
         user_lng=profile.lng,
         restaurant_lat=rest_row.lat,
