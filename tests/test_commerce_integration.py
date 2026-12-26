@@ -188,7 +188,7 @@ async def test_commerce_guardrails_confirmations_high_value_and_worker() -> None
 
             for _ in range(20):
                 async with session_factory() as w_sess:
-                    await process_due_order_transitions(w_sess, transition_delay_ms=0)
+                    await process_due_order_transitions(w_sess)
                 async with session_factory() as check_sess:
                     status = await check_sess.scalar(
                         select(Order.status).where(Order.id == placed_uuid)
