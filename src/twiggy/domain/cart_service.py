@@ -10,7 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from twiggy.contracts.auth_profile import DietType
 from twiggy.contracts.commerce import AddToCartInput, CartItemView, CartView, VegType
-from twiggy.db.models import Cart, CartItem, ChatThread, Dish, Profile, Restaurant
+from twiggy.db.models import (
+    Cart,
+    CartItem,
+    ChatThread,
+    Dish,
+    GroupOrderSession,
+    Profile,
+    Restaurant,
+)
 from twiggy.domain.allergens import CanonicalAllergen, normalize_allergens
 from twiggy.domain.diet import find_allergen_conflicts, is_dish_allowed_for_diet, tighten_diet
 from twiggy.domain.errors import DomainError
@@ -212,6 +220,7 @@ async def add_to_cart(
     params: AddToCartInput,
     config: DomainRuntimeConfig = DomainRuntimeConfig(),
     added_by_name: str | None = None,
+    verify_group_session_id: uuid.UUID | None = None,
 ) -> CartView:
     """Add/update/remove a dish with strict closed, diet, allergen, mutex, and budget checks."""
     profile = await session.scalar(select(Profile).where(Profile.user_id == user_id))
@@ -240,6 +249,18 @@ async def add_to_cart(
     dish = dish_rest[0]
     now_utc = config.fixed_now_utc or datetime.now(UTC)
     cart = await _ensure_cart(session, user_id, lock_for_update=True)
+
+    # Lock in consistent Cart -> GroupOrderSession order so concurrent Lock/Checkout cannot race
+    if verify_group_session_id is not None:
+        gs_row = await session.scalar(
+            select(GroupOrderSession)
+            .where(GroupOrderSession.id == verify_group_session_id)
+            .with_for_update()
+        )
+        if gs_row is None or gs_row.expires_at <= now_utc or gs_row.status == "CLOSED":
+            raise DomainError("CONFLICT", "This group order link has closed or expired", 409)
+        if gs_row.status == "LOCKED":
+            raise DomainError("CONFLICT", "The host has locked this group basket for checkout", 409)
 
     existing_rows = (
         await session.execute(

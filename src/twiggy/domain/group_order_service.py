@@ -271,4 +271,5 @@ async def group_update_item(
         params=AddToCartInput(dishId=dish_id, quantity=quantity),
         config=config,
         added_by_name=clean_name,
+        verify_group_session_id=row.id,
     )

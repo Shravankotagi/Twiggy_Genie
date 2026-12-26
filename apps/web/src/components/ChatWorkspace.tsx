@@ -117,6 +117,7 @@ export function ChatWorkspace() {
   const lastSpokenMsgIdRef = useRef<string | null>(null);
   const manualMuteRef = useRef(false);
   const cartRef = useRef<CartView | null>(null);
+  const lastConfirmedCartRef = useRef<CartView | null>(null);
   const cartSeqRef = useRef(0);
   const cartQueueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -136,7 +137,10 @@ export function ChatWorkspace() {
       fetch('/api/bff/group-orders/active'),
     ]);
     if (cartRes.ok) {
-      setCart((await cartRes.json()) as CartView);
+      const freshCart = (await cartRes.json()) as CartView;
+      lastConfirmedCartRef.current = freshCart;
+      cartRef.current = freshCart;
+      setCart(freshCart);
     }
     if (ordersRes.ok) {
       const ordersData = (await ordersRes.json()) as { orders: OrderResponse[] };
@@ -277,9 +281,15 @@ export function ChatWorkspace() {
       return;
     }
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+      const pollSeq = cartSeqRef.current;
       void fetch('/api/bff/cart').then(async (res) => {
-        if (res.ok) {
+        if (res.ok && pollSeq === cartSeqRef.current) {
           const latest = (await res.json()) as CartView;
+          lastConfirmedCartRef.current = latest;
+          cartRef.current = latest;
           setCart(latest);
         }
       });
@@ -373,6 +383,10 @@ export function ChatWorkspace() {
     }
     if (!voiceCaps.stt) {
       setVoiceNotice('Voice input requires Chrome or Edge.');
+      return;
+    }
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setVoiceNotice('Voice input requires an HTTPS connection or localhost.');
       return;
     }
     stopSpeaking();
@@ -498,6 +512,7 @@ export function ChatWorkspace() {
         });
         if (res.ok) {
           const serverCart = (await res.json()) as CartView;
+          lastConfirmedCartRef.current = serverCart;
           if (seq === cartSeqRef.current) {
             cartRef.current = serverCart;
             setCart(serverCart);
@@ -505,15 +520,17 @@ export function ChatWorkspace() {
         } else {
           const msg = await readApiError(res, 'Could not update basket item.');
           if (seq === cartSeqRef.current) {
-            cartRef.current = prevSnapshot;
-            setCart(prevSnapshot);
+            const safeSnapshot = lastConfirmedCartRef.current ?? prevSnapshot;
+            cartRef.current = safeSnapshot;
+            setCart(safeSnapshot);
             setCartError(msg);
           }
         }
       } catch {
         if (seq === cartSeqRef.current) {
-          cartRef.current = prevSnapshot;
-          setCart(prevSnapshot);
+          const safeSnapshot = lastConfirmedCartRef.current ?? prevSnapshot;
+          cartRef.current = safeSnapshot;
+          setCart(safeSnapshot);
           setCartError('Could not reach server to update basket. Please retry.');
         }
       } finally {
@@ -558,6 +575,7 @@ export function ChatWorkspace() {
         });
         if (res.ok) {
           const serverCart = (await res.json()) as CartView;
+          lastConfirmedCartRef.current = serverCart;
           if (seq === cartSeqRef.current) {
             cartRef.current = serverCart;
             setCart(serverCart);
@@ -565,15 +583,17 @@ export function ChatWorkspace() {
         } else {
           const msg = await readApiError(res, 'Could not update basket item.');
           if (seq === cartSeqRef.current) {
-            cartRef.current = prevSnapshot;
-            setCart(prevSnapshot);
+            const safeSnapshot = lastConfirmedCartRef.current ?? prevSnapshot;
+            cartRef.current = safeSnapshot;
+            setCart(safeSnapshot);
             setCartError(msg);
           }
         }
       } catch {
         if (seq === cartSeqRef.current) {
-          cartRef.current = prevSnapshot;
-          setCart(prevSnapshot);
+          const safeSnapshot = lastConfirmedCartRef.current ?? prevSnapshot;
+          cartRef.current = safeSnapshot;
+          setCart(safeSnapshot);
           setCartError('Could not clear basket. Please retry.');
         }
       }
@@ -890,7 +910,7 @@ export function ChatWorkspace() {
                             }}
                             className={`flex items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition hover:border-[#EA4C14] hover:bg-orange-50/40 ${
                               w.isRecommendedNow
-                                ? 'border-orange-300 bg-orange-50/60'
+                                ? 'border-orange-300 bg-orange-50/60 sm:col-span-2'
                                 : 'border-stone-200 bg-white'
                             }`}
                           >

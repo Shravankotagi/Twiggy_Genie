@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DietBadge, FssaiIcon, SpiceBadge } from '@/components/FoodBadges';
 import { formatRupees, readApiError } from '@/lib/client-api';
 import type { CartView, GroupOrderShareView } from '@/lib/contracts';
@@ -14,6 +14,7 @@ export default function GroupOrderSharePage() {
 
   const [data, setData] = useState<GroupOrderShareView | null>(null);
   const [selectedRestId, setSelectedRestId] = useState<string | null>(null);
+  const selectedRestRef = useRef<string | null>(null);
   const [participantName, setParticipantName] = useState('');
   const [nameSaved, setNameSaved] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -32,6 +33,10 @@ export default function GroupOrderSharePage() {
     }
   }, [token]);
 
+  useEffect(() => {
+    selectedRestRef.current = selectedRestId;
+  }, [selectedRestId]);
+
   const loadView = useCallback(
     async (restaurantIdOverride?: string | null) => {
       if (!token) {
@@ -39,7 +44,7 @@ export default function GroupOrderSharePage() {
       }
       try {
         const restId =
-          restaurantIdOverride !== undefined ? restaurantIdOverride : selectedRestId;
+          restaurantIdOverride !== undefined ? restaurantIdOverride : selectedRestRef.current;
         const query = restId ? `?restaurantId=${encodeURIComponent(restId)}` : '';
         const res = await fetch(`/api/group/${encodeURIComponent(token)}${query}`);
         if (!res.ok) {
@@ -51,6 +56,7 @@ export default function GroupOrderSharePage() {
         setData(view);
         setError(null);
         if (view.cart.restaurantId) {
+          selectedRestRef.current = view.cart.restaurantId;
           setSelectedRestId(view.cart.restaurantId);
         }
       } catch {
@@ -59,12 +65,15 @@ export default function GroupOrderSharePage() {
         setLoading(false);
       }
     },
-    [token, selectedRestId],
+    [token],
   );
 
   useEffect(() => {
     void loadView();
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
       void loadView();
     }, 6000);
     return () => clearInterval(timer);

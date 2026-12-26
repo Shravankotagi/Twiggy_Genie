@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,6 +29,7 @@ class _CachedCityWeather:
 
 
 _CITY_WEATHER_CACHE: dict[str, _CachedCityWeather] = {}
+_CITY_LOCKS: dict[str, asyncio.Lock] = {}
 
 _FALLBACK_CITY_TEMPS: Final[dict[str, tuple[int, int]]] = {
     "Bengaluru": (24, 2),
@@ -167,13 +169,24 @@ async def fetch_city_weather(
 ) -> tuple[int, int, Literal["open-meteo", "fallback"]]:
     """Fetch live Open-Meteo temp & WMO code with 15-min cache and fallback."""
     resolved = _resolve_city_coords(city)
+    if not allow_network:
+        slot, _ = resolve_ist_time_slot(now_utc)
+        base_temp, base_code = _FALLBACK_CITY_TEMPS.get(resolved.city, (26, 2))
+        adj_temp = base_temp + (2 if slot == "afternoon" else -3 if slot == "late_night" else 0)
+        return (adj_temp, base_code, "fallback")
+
     key = resolved.city.lower()
-    cached = _CITY_WEATHER_CACHE.get(key)
     now_mono = time.monotonic()
+    cached = _CITY_WEATHER_CACHE.get(key)
     if cached is not None and (now_mono - cached.fetched_monotonic) < WEATHER_CACHE_TTL_SECONDS:
         return (cached.temp_c, cached.condition_code, cached.source)
 
-    if allow_network:
+    lock = _CITY_LOCKS.setdefault(key, asyncio.Lock())
+    async with lock:
+        now_mono = time.monotonic()
+        cached = _CITY_WEATHER_CACHE.get(key)
+        if cached is not None and (now_mono - cached.fetched_monotonic) < WEATHER_CACHE_TTL_SECONDS:
+            return (cached.temp_c, cached.condition_code, cached.source)
         try:
             async with httpx2.AsyncClient(timeout=2.0) as client:
                 resp = await client.get(
@@ -198,7 +211,7 @@ async def fetch_city_weather(
                             temp_c=temp_c,
                             condition_code=cond_code,
                             source="open-meteo",
-                            fetched_monotonic=now_mono,
+                            fetched_monotonic=time.monotonic(),
                         )
                         return (temp_c, cond_code, "open-meteo")
         except Exception:
