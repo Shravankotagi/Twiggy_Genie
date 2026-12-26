@@ -125,7 +125,7 @@ export function OrderTracker({ order, csrfToken, onOrderUpdated }: OrderTrackerP
         clearInterval(pollTimer);
       }
     };
-  }, [order.id, order.status, refreshOrder]);
+  }, [order.id]);
 
   async function handleCancel() {
     setCancelError(null);
