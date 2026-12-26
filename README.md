@@ -80,7 +80,7 @@ python -m evals.run
 - **Stack / Model:** `FastAPI + MCPServer + LangGraph + google-genai` (`gemini-3.1-flash-lite`, production response cache disabled)
 - **Date:** `2026-12-25T05:37:23.718284+00:00`
 - **Task Success:** `40/41` (`97.6%`) across full batch (`39/40` on `data/intents.json` + **`mumbai-high-value` PASS**) with **`0` constraint violations**
-  - **Honest Failure Note (`#1`):** `Satisfiable intent did not complete an order` (on Turn 2 in `evals/run.py`, where `current_cart` is omitted, the model guessed a placeholder dish ID and hit `max_steps=8` after `view_cart` instead of `preview_order`; live `/api/chat` avoids this by injecting `CURRENT BASKET`).
+  - **Honest Failure Note (`#1`):** The last saved report recorded `Satisfiable intent did not complete an order`. That 2026-12-25 run used Turn 2 in `evals/run.py` without `current_cart`; the model guessed a placeholder dish ID and hit `max_steps=8` after `view_cart` instead of `preview_order`. Current `evals/run.py` loads `view_cart` and passes `current_cart` into each eval turn. The last report remains **40/41** with intent 1 failing until a rerun finishes.
   - **Mumbai `> ₹2,000` Rule (`mumbai-high-value`):** `[mumbai-high-value] PASS | tools=4 | 7736ms | order=True` (`15` paneer biryanis, enforcing 2 explicit confirmations).
 - **Average Tool Calls / Latency (Sleep-Excluded):** `3.61` tools/intent · `p50: 8,252 ms` · `p95: 58,891 ms`
 - **Token Usage:** `571,283` input / `11,367` output (`~$0.04626 USD`)
