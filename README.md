@@ -125,3 +125,40 @@ Returns `{"token": "twg_live_..."}`. Registered users can also create/revoke per
 - **Voice:** `apps/web` uses the browser Web Speech API (`en-IN` dictation and spoken replies). Microphone access is limited to this origin.
 - **Group orders:** The host creates a share link from the basket. Guests open `/group/{token}`, add dishes under the **host's** diet and allergies only, and may change or remove only items they added. Only the host can preview, confirm, and place the order.
 - **Weather picks:** Authenticated `GET /api/weather/suggestions` returns city weather from Open-Meteo plus 5 time-of-day suggestion chips.
+
+---
+
+## Test Logins (Browser UI & API)
+
+- **Browser UI (`/signup` & `/login`):** `python -m twiggy.db.seed` seeds the 120 restaurants and 3,000 dishes without hardcoded demo user passwords. To test in an incognito window, open `https://twiggy-genie-sigma-three.vercel.app/signup` (or `/login`), create a fresh account (choose city, address, diet, allergens, and optional default budget), and you are signed in immediately with an `httpOnly` session cookie.
+- **Automated / MCP Evaluator Bearer Token (`POST /api/eval/token`):** Call `POST https://twiggy-genie-ziw0.onrender.com/api/eval/token` with `{"diet":"veg","allergens":["nuts"],"city":"Bengaluru","budget":500}` to mint a fresh isolated user + bearer token (`{"token": "twg_live_..."}`) usable directly against `/mcp` and `/api/*`.
+
+---
+
+## Feature Status
+
+| Category | Feature | Status | Notes |
+|---|---|---|---|
+| **M1** | Auth & dietary/allergen profile | Complete | Argon2id sessions, CSRF, SHA-256 `api_tokens`, strict allergen validation, per-user isolation. |
+| **M2** | Commerce API & order lifecycle | Complete | Filters, Haversine ETA, `Asia/Kolkata` hours, closed-restaurant checks, `asyncio` worker (`PLACED → DELIVERED`). |
+| **M3** | Remote MCP server (`/mcp`) | Complete | Stateless Streamable HTTP, 8 Pydantic-typed tools with `outputSchema`, `confirmationId` enforcement. |
+| **M4** | Genie conversational agent | Complete | Multi-turn cart edits, clarifying questions, structured preview, `"yes"` confirmation gate. |
+| **M5** | Code-level safety guardrails | Complete | Domain-layer allergen/diet/budget/`> ₹2,000`/cross-city/closed-restaurant checks; restaurant `description` stripped. |
+| **M6** | End-to-end eval harness | Complete | Reproducible runner (`python -m evals.run`) across all 40 `data/intents.json` + Mumbai `> ₹2,000` case. |
+| **G1** | Streaming chat + tool trace | Complete | Real-time SSE response & collapsible tool-call trace UI (`ToolTrace`). |
+| **G2** | Recent-order preference memory | Complete | `get_recent_order_preferences` injected into Genie system prompt. |
+| **G3** | Live order tracking (SSE) | Partial / Panel | Postgres `LISTEN/NOTIFY` SSE updates the live `OrderTracker` panel alongside an inline `Order Confirmed` card + `Track Live` link in chat. |
+| **Bonus** | Voice ordering (speech in & out) | Complete | Browser Web Speech dictation (manual start/stop across pauses) and spoken replies (`en-IN`). |
+| **Bonus** | Group ordering share links | Complete | Host share/lock/close controls, `/group/{token}` guest view, guest item-ownership & host safety enforcement. |
+| **Bonus** | Time-of-day & weather picks | Complete | Open-Meteo city weather + `Asia/Kolkata` time slot + 5 quick mood chips + Genie prompt context. |
+| **Bonus** | Hinglish | Not built | No dedicated Hinglish prompt/eval track added in v1. |
+
+---
+
+## AI Usage Log
+
+| Stage | AI Tool / Model | How Used & Human Verification |
+|---|---|---|
+| **Architecture & Coding** | Antigravity AI coding assistant (assisted drafting Python FastAPI, MCP server, LangGraph agent, Next.js UI, Alembic migrations, and tests) | All business & safety invariants (`src/twiggy/domain/`), DB migrations, and API contracts were reviewed and verified with `ruff`, `mypy --strict` (83 files), `tsc`, `next build`, and `pytest -ra` (`REQUIRE_DB_TESTS=1`). |
+| **Runtime Agent LLM** | `google-genai` (`gemini-3.5-flash-lite` / `gemini-3.1-flash-lite`) and Groq (`openai/gpt-oss-120b` with `qwen/qwen3.8-27b` fallback) | Used solely for natural-language intent understanding and tool selection over `/mcp`; all diet, allergen, budget, confirmation, and `> ₹2,000` enforcement executes deterministically in Python code. |
+| **Evals & Auditing** | Automated E2E judge (`evals/run.py`, `evals/judge.py`) | Executed end-to-end against real seeded Postgres and `/mcp` tools (`evals/reports/latest.md` committed unchanged). |
