@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, TypedDict, cast
 
@@ -245,16 +245,29 @@ class GroqCaller:
         self,
         api_key: str,
         *,
+        extra_api_keys: Sequence[str] = (),
         base_url: str = "https://api.groq.com/openai/v1",
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
-        self._api_key = api_key
+        keys: list[str] = []
+        for raw in (api_key, *extra_api_keys):
+            k = raw.strip()
+            if k and k not in keys:
+                keys.append(k)
+        self._api_keys = keys
+        self._key_idx = 0
         self._endpoint = f"{base_url.rstrip('/')}/chat/completions"
         self._http_client = http_client
 
+    def advance_key(self) -> None:
+        """Rotate to the next configured Groq API key (round-robin load balancing)."""
+        if len(self._api_keys) > 1:
+            self._key_idx = (self._key_idx + 1) % len(self._api_keys)
+
     async def _post_completion(self, payload: dict[str, object]) -> httpx.Response:
+        active_key = self._api_keys[self._key_idx]
         headers = {
-            "Authorization": f"Bearer {self._api_key}",
+            "Authorization": f"Bearer {active_key}",
             "Content-Type": "application/json",
         }
         if self._http_client is not None:
@@ -283,21 +296,38 @@ class GroqCaller:
 
         resp: httpx.Response | None = None
         retried_tool_validation = False
+        keys_tried_this_step = 1
+        tried_models: set[str] = {model}
         slept_s = 0.0
-        for attempt in range(4):
+        max_attempts = max(6, len(self._api_keys) + 5)
+        for attempt in range(max_attempts):
             try:
                 resp = await self._post_completion(payload)
             except (httpx.TimeoutException, httpx.ConnectError) as err:
-                if attempt < 2:
-                    delay = 1.5 * (attempt + 1)
+                if attempt < max_attempts - 2:
+                    delay = 1.5 * min(attempt + 1, 3)
                     await asyncio.sleep(delay)
                     slept_s += delay
                     continue
                 raise DomainError("CONFLICT", f"Groq connection failed: {err}", 503) from err
 
+            if resp.status_code == 401 and len(self._api_keys) > 1:
+                self._api_keys.pop(self._key_idx)
+                self._key_idx %= len(self._api_keys)
+                continue
+
             if resp.status_code == 400 and not retried_tool_validation:
                 err_low = resp.text.lower()
-                if "not in request.tools" in err_low or "tool call validation failed" in err_low:
+                if any(
+                    tok in err_low
+                    for tok in (
+                        "not in request.tools",
+                        "tool call validation failed",
+                        "tool choice is none",
+                        "model called a tool",
+                        "attempted to call tool",
+                    )
+                ):
                     retried_tool_validation = True
                     enabled_names = ", ".join(str(d.name) for d in tool_declarations) or "none"
                     msgs = list(cast(list[dict[str, object]], payload["messages"]))
@@ -308,33 +338,54 @@ class GroqCaller:
                                 "SYSTEM CORRECTION: Your last tool call was blocked because that "
                                 f"tool is disabled for this step. Enabled tools right now: "
                                 f"[{enabled_names}]. Follow the SERVER GATE STATUS and either call "
-                                "one of the enabled tools or reply directly in plain text."
+                                "one of the enabled tools or reply directly in plain text without "
+                                "calling any tool."
                             ),
                         }
                     )
                     payload = {**payload, "messages": msgs}
                     continue
 
-            if resp.status_code == 429 and attempt < 3:
+            if resp.status_code == 429 and attempt < max_attempts - 1:
+                if keys_tried_this_step < len(self._api_keys):
+                    self.advance_key()
+                    keys_tried_this_step += 1
+                    continue
+
                 rem_req = resp.headers.get("x-ratelimit-remaining-requests")
+                err_low = resp.text.lower()
                 wait_s = (
                     _parse_reset_seconds(resp.headers.get("retry-after"))
                     or _parse_reset_seconds(resp.headers.get("x-ratelimit-reset-tokens"))
-                    or (3.0 * (attempt + 1))
+                    or (5.0 * min(attempt + 1, 3))
                 )
-                if rem_req == "0" or wait_s > 35.0:
-                    cur_model = str(payload.get("model", ""))
-                    next_model = next((m for m in _GROQ_FALLBACK_MODELS if m != cur_model), None)
+                daily_exhausted = rem_req == "0" or "tokens per day" in err_low or wait_s > 65.0
+                if daily_exhausted:
+                    next_model = next(
+                        (m for m in _GROQ_FALLBACK_MODELS if m not in tried_models), None
+                    )
                     if next_model is not None:
+                        tried_models.add(next_model)
                         payload = {**payload, "model": next_model}
+                        keys_tried_this_step = 1
                         continue
-                if wait_s <= 35.0:
-                    delay = wait_s + 0.5
+                if wait_s <= 65.0:
+                    delay = wait_s + 1.0
                     await asyncio.sleep(delay)
                     slept_s += delay
+                    keys_tried_this_step = 1
                     continue
-            if resp.status_code in {502, 503, 504} and attempt < 2:
-                delay = 2.0 * (attempt + 1)
+
+            if resp.status_code == 413 and attempt < max_attempts - 1:
+                next_model = next((m for m in _GROQ_FALLBACK_MODELS if m not in tried_models), None)
+                if next_model is not None:
+                    tried_models.add(next_model)
+                    payload = {**payload, "model": next_model}
+                    keys_tried_this_step = 1
+                    continue
+
+            if resp.status_code in {502, 503, 504} and attempt < max_attempts - 2:
+                delay = 2.0 * min(attempt + 1, 3)
                 await asyncio.sleep(delay)
                 slept_s += delay
                 continue

@@ -198,3 +198,46 @@ async def test_groq_caller_falls_back_when_daily_requests_exhausted() -> None:
             )
     assert seen_models == ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
     assert res.text == "Switched cleanly!"
+
+
+async def test_groq_caller_rotates_keys_and_recovers_tool_choice_none() -> None:
+    seen_auths: list[str] = []
+    seen_models: list[str] = []
+    with respx.mock(assert_all_called=True) as mock:
+        route = mock.post("https://api.groq.com/openai/v1/chat/completions")
+
+        def _responder(request: httpx.Request) -> httpx.Response:
+            body = cast(dict[str, object], json.loads(request.content.decode()))
+            seen_auths.append(str(request.headers.get("authorization")))
+            seen_models.append(str(body.get("model")))
+            if len(seen_auths) == 1:
+                return httpx.Response(429, json={"error": {"message": "TPD exhausted"}})
+            if len(seen_auths) == 2:
+                return httpx.Response(
+                    400,
+                    json={"error": {"message": "Tool choice is none, but model called a tool"}},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"role": "assistant", "content": "No soy-free dish."}}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 6},
+                },
+            )
+
+        route.side_effect = _responder
+        async with httpx.AsyncClient() as client:
+            caller = GroqCaller(
+                "gsk_key_one",
+                extra_api_keys=["gsk_key_two"],
+                http_client=client,
+            )
+            res = await caller.generate(
+                model="openai/gpt-oss-120b",
+                system_instruction="sys",
+                contents=[types.Content(role="user", parts=[types.Part.from_text(text="hi")])],
+                tool_declarations=[],
+            )
+    assert seen_auths == ["Bearer gsk_key_one", "Bearer gsk_key_two", "Bearer gsk_key_two"]
+    assert seen_models == ["openai/gpt-oss-120b", "openai/gpt-oss-120b", "openai/gpt-oss-120b"]
+    assert res.text == "No soy-free dish."

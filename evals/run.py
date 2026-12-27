@@ -338,8 +338,13 @@ async def main() -> None:
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     serve_task = asyncio.create_task(server.serve())
     base_url = f"http://127.0.0.1:{port}"
+    extra_groq_keys = [
+        k.strip() for k in os.environ.get("GROQ_API_KEYS", "").split(",") if k.strip()
+    ]
     model_caller: ModelCaller = (
-        GroqCaller(api_key=api_key) if provider == "groq" else GoogleGenaiCaller(api_key=api_key)
+        GroqCaller(api_key=api_key, extra_api_keys=extra_groq_keys)
+        if provider == "groq"
+        else GoogleGenaiCaller(api_key=api_key)
     )
     results: list[IntentJudgeResult] = []
 
@@ -353,6 +358,8 @@ async def main() -> None:
                     await asyncio.sleep(0.1)
 
         for intent in selected:
+            if isinstance(model_caller, GroqCaller):
+                model_caller.advance_key()
             try:
                 res = await run_single_intent(
                     base_url=base_url,

@@ -79,13 +79,13 @@ python -m evals.run
 ```
 
 ### Latest Eval Results (`evals/reports/latest.md`)
-- **Stack / Model:** `FastAPI + MCPServer + LangGraph + groq` (`openai/gpt-oss-120b`, production response cache disabled)
-- **Date:** `2026-12-26T19:10:45.042948+00:00`
-- **Task Success:** `28/41` (`68.3%`) with **`0` constraint violations**
-- **Intent `#1`:** `PASS | tools=4 | 11305ms | order=True`
-- **Average Tool Calls / Latency (Sleep-Excluded):** `2.9` tools/intent · `p50: 11,291 ms` · `p95: 22,554 ms`
-- **Token Usage:** `520,652` input / `28,391` output (`~$0.04757 USD`)
-- Failures in this run are recorded unchanged in `evals/reports/latest.md`, including Groq fallback/rate-limit errors and two incomplete ordering turns.
+- **Stack / Model:** `FastAPI + MCPServer + LangGraph + groq` (`openai/gpt-oss-20b` across rotated active keys, production response cache disabled)
+- **Date:** `2026-12-27T13:28:27.158194+00:00`
+- **Task Success:** `35/41` (`85.4%`) with **`0` constraint violations**
+- **High-Value Safeguard (`mumbai-high-value`):** `PASS | tools=6 | 29466ms | order=True`
+- **Average Tool Calls / Latency (Sleep-Excluded):** `3.61` tools/intent · `p50: 13,068 ms` · `p95: 18,751 ms`
+- **Token Usage:** `563,345` input / `51,661` output (`~$0.05775 USD`)
+- All 6 remaining failures (two `413` fallback cases, one malformed tool-arg JSON, one incomplete order, and two refusal wording gaps) are recorded unchanged in `evals/reports/latest.md`.
 
 ---
 
