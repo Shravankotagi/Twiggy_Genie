@@ -19,6 +19,11 @@ import type {
   WeatherSuggestionsResponse,
 } from '@/lib/contracts';
 import { formatRupees, readApiError } from '@/lib/client-api';
+import {
+  isTerminalOrderStatus,
+  resolveTrackedOrder,
+  shouldClearDismissal,
+} from '@/lib/new-order';
 import { ALLERGEN_LABELS, ORDER_STATUS_LABELS } from '@/lib/ui-labels';
 import { CartPanel } from '@/components/CartPanel';
 import { ChatFoodCards } from '@/components/ChatFoodCards';
@@ -118,6 +123,8 @@ export function ChatWorkspace() {
   const manualMuteRef = useRef(false);
   const cartRef = useRef<CartView | null>(null);
   const lastConfirmedCartRef = useRef<CartView | null>(null);
+  const latestOrderRef = useRef<OrderResponse | null>(null);
+  const dismissedTerminalOrderIdRef = useRef<string | null>(null);
   const cartSeqRef = useRef(0);
   const cartInFlightRef = useRef(0);
   const pendingQtyByDishRef = useRef<Map<string, number>>(new Map());
@@ -126,6 +133,10 @@ export function ChatWorkspace() {
   useEffect(() => {
     cartRef.current = cart;
   }, [cart]);
+
+  useEffect(() => {
+    latestOrderRef.current = latestOrder;
+  }, [latestOrder]);
 
   useEffect(() => {
     csrfRef.current = csrfToken;
@@ -146,7 +157,11 @@ export function ChatWorkspace() {
     }
     if (ordersRes.ok) {
       const ordersData = (await ordersRes.json()) as { orders: OrderResponse[] };
-      setLatestOrder(ordersData.orders[0] ?? null);
+      const newest = ordersData.orders[0] ?? null;
+      if (shouldClearDismissal(newest, dismissedTerminalOrderIdRef.current)) {
+        dismissedTerminalOrderIdRef.current = null;
+      }
+      setLatestOrder(resolveTrackedOrder(newest, dismissedTerminalOrderIdRef.current));
     }
     if (threadsRes.ok) {
       const threadsData = (await threadsRes.json()) as { threads: ChatThreadDto[] };
@@ -303,6 +318,13 @@ export function ChatWorkspace() {
   }, [groupSession]);
 
   const handleOrderUpdated = useCallback((updated: OrderResponse) => {
+    if (
+      dismissedTerminalOrderIdRef.current &&
+      updated.id === dismissedTerminalOrderIdRef.current &&
+      isTerminalOrderStatus(updated.status)
+    ) {
+      return;
+    }
     setLatestOrder(updated);
   }, []);
 
@@ -338,6 +360,31 @@ export function ChatWorkspace() {
     stopSpeaking();
     setSpeakingMsgId(null);
     setMessages([]);
+  }
+
+  async function startNewOrder() {
+    void stop();
+    startNewChat();
+    setInputText('');
+    setCartError(null);
+    setMobileSheetOpen(false);
+    let currentOrder = latestOrderRef.current;
+    if (currentOrder && !isTerminalOrderStatus(currentOrder.status)) {
+      const latestRes = await fetch(`/api/bff/orders/${currentOrder.id}`);
+      if (latestRes.ok) {
+        currentOrder = (await latestRes.json()) as OrderResponse;
+        latestOrderRef.current = currentOrder;
+      }
+    }
+    if (currentOrder && isTerminalOrderStatus(currentOrder.status)) {
+      dismissedTerminalOrderIdRef.current = currentOrder.id;
+      setLatestOrder(null);
+    } else if (currentOrder) {
+      setLatestOrder(currentOrder);
+    }
+    if ((cartRef.current?.items.length ?? 0) > 0) {
+      await handleClearCart();
+    }
   }
 
   const sendUserTurn = useCallback(
@@ -810,7 +857,9 @@ export function ChatWorkspace() {
             )}
             <button
               type="button"
-              onClick={startNewChat}
+              onClick={() => {
+                void startNewOrder();
+              }}
               className="rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 font-semibold text-stone-700 hover:bg-stone-50 sm:px-3"
             >
               <span className="sm:hidden">+ New</span>
