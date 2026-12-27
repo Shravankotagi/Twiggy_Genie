@@ -105,6 +105,7 @@ export function OrderTracker({ order, csrfToken, onOrderUpdated }: OrderTrackerP
           },
         ];
       });
+      void refreshOrder();
       if (parsed.status === 'DELIVERED' || parsed.status === 'CANCELLED') {
         source.close();
         if (pollTimer) {

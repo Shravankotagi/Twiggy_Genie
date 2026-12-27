@@ -3,7 +3,7 @@
 **Current Track:** **Python Stack (Phases 0–7 Complete — Live on Render + Vercel & Prompt 5 Audited)**
 **Archived Snapshot:** TypeScript v1 preserved at branch `v1-typescript` (`73367e2`).
 **Stack (100% Python Backend & AI + Standalone Next.js Browser UI):** `Python 3.12+` (`FastAPI` + `Uvicorn` + `Pydantic v2` + `SQLAlchemy 2.1 Async` + `Alembic` + official `mcp` Python SDK `MCPServer(stateless_http=True)` + `LangGraph` + `google-genai` `gemini-3.5-flash-lite`) paired with `apps/web` (`Next.js 16` standalone UI proxy), deployed on **Render** + **Vercel** + **Supabase Postgres (`:5432`)**.
-**Last Updated:** 2026-12-26
+**Last Updated:** 2026-12-27
 
 ## Phase Completion Status (Phases 0–6)
 
@@ -49,6 +49,7 @@
   - Eval intent 1 and the full eval set were not rerun (no `GROQ_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY`); `evals/reports/latest.md` remains **40/41** with intent 1 failing.
   - Search and menu ETA in `src/twiggy/domain/catalog_service.py` use max prep plus travel.
 - [x] **Combined main verification (`2026-12-26`):** After PRs #1–#5 merged, isolated local Postgres `REQUIRE_DB_TESTS=1 pytest -ra` collected **45** tests and passed **45/45**.
+- [x] **New Order workspace reset (`2026-12-27`):** Header **+ New Order** now clears chat, leftover basket items, and a delivered/cancelled tracker. In-progress tracking stays visible. Live SSE status updates refresh the parent order so **Delivered** is visible to the reset. Isolated local Postgres: ruff, `mypy --strict`, **45/45** pytest, web typecheck, and `apps/web` New Order unit tests passed. Browser: after Sweet Corner 85 delivered, **+ New Order** restored the starter chat and empty basket, then a second Masala Dosa order placed and tracked.
 
 ## Decisions (ADRs)
 
@@ -57,3 +58,4 @@
 - [ADR 003](adr/003-genie-server-confirmation-gate.md): Server-side confirmation gate & short-lived internal MCP tokens.
 - [ADR 004](adr/004-python-stack-migration.md): 100% Python backend, MCP server, worker, LangGraph + `google-genai` Genie agent, and eval harness (`src/twiggy/`), paired with standalone `apps/web` Next.js browser UI.
 - [ADR 005](adr/005-search-menu-eta-max-prep.md): Search and menu ETA use max prep plus travel.
+- [ADR 006](adr/006-new-order-resets-workspace.md): **+ New Order** resets chat, basket, and a finished tracker.
